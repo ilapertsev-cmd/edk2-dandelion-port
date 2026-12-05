@@ -388,6 +388,7 @@ SerialPortWrite
 		FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
 	}
 
+	FbConFlush();
 	if (InterruptState) ArmEnableInterrupts();
 	return NumberOfBytes;
 }
@@ -412,6 +413,7 @@ SerialPortWriteCritical
 		FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
 	}
 
+	FbConFlush();
 	m_Color.Foreground = CurrentForeground;
 
 	if (InterruptState) ArmEnableInterrupts();

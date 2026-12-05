@@ -120,6 +120,7 @@
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|0x1E
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|0x1B
   gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|0x1A
+  gArmTokenSpaceGuid.PcdArmArchTimerFreqInHz|13000000
 
   # GUID of the UI app
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x21, 0xaa, 0x2c, 0x46, 0x14, 0x76, 0x03, 0x45, 0x83, 0x6e, 0x8a, 0xb6, 0xf4, 0x66, 0x23, 0x31 }
@@ -203,8 +204,6 @@
   # Platform Dxes
   #
   MT6765Pkg/Drivers/MT6765PkgDxe/MT6765PkgDxe.inf
-  MT6765Pkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
-  MT6765Pkg/Drivers/LogoDxe/LogoDxe.inf
 
   #
   # USB Host Support

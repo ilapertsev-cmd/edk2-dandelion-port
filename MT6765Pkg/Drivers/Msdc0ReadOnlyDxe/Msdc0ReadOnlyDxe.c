@@ -10,7 +10,6 @@
 #include <Library/DevicePathLib.h>
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
-#include <Library/FrameBufferSerialPortLib.h>
 #include <Library/SerialPortLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -81,8 +80,8 @@
 #define MSDC_TRANSFER_CLOCK_HZ     25000000U
 #define MSDC_COMMAND_TIMEOUT_US    200000U
 #define MSDC_BUSY_TIMEOUT_US       3000000U
-#define MSDC_DATA_TIMEOUT_US       60000000U
-#define MSDC_ERROR_STALL_US        5000000U
+#define MSDC_DATA_TIMEOUT_US       5000000U
+#define MSDC_ERROR_STALL_US        10000000U
 
 STATIC EFI_MMC_HOST_PROTOCOL  mMmcHost;
 STATIC EFI_HANDLE             mMmcHostHandle;
@@ -91,6 +90,31 @@ STATIC BOOLEAN                mResponseValid;
 STATIC BOOLEAN                mPendingRead;
 STATIC UINT32                 mPendingOpcode;
 STATIC UINT32                 mPendingArgument;
+
+STATIC
+UINT32
+MsdcRead (
+  IN UINTN  Offset
+  );
+
+STATIC
+VOID
+MsdcReportFailure (
+  IN CONST CHAR8  *Stage,
+  IN UINTN        Offset,
+  IN UINT32       Value
+  )
+{
+  DEBUG ((
+    DEBUG_ERROR,
+    "MSDC0: %a failed reg[0x%03x]=0x%08x MSDC_INT=0x%08x SDC_STS=0x%08x\n",
+    Stage,
+    (UINT32)Offset,
+    Value,
+    MsdcRead (MSDC_INT),
+    MsdcRead (SDC_STS)
+    ));
+}
 
 STATIC
 VOID
@@ -130,7 +154,7 @@ MsdcWaitMask (
   IN UINT32   TimeoutUs
   )
 {
-  UINT32  Value;
+  UINT32  Value = 0;
 
   while (TimeoutUs-- != 0) {
     Value = MsdcRead (Offset);
@@ -141,6 +165,7 @@ MsdcWaitMask (
     MicroSecondDelay (1);
   }
 
+  MsdcReportFailure ("register wait", Offset, Value);
   return EFI_TIMEOUT;
 }
 
@@ -286,6 +311,7 @@ MsdcIssueCommand (
     Interrupt = MsdcRead (MSDC_INT);
     if ((Interrupt & MSDC_INT_CMDTMO) != 0) {
       MsdcWrite (MSDC_INT, MSDC_INT_CMDTMO);
+      MsdcReportFailure ("command", MSDC_INT, Interrupt);
       return EFI_TIMEOUT;
     }
 
@@ -309,6 +335,7 @@ MsdcIssueCommand (
   }
 
   if (Timeout == MSDC_COMMAND_TIMEOUT_US) {
+    MsdcReportFailure ("command response", MSDC_INT, Interrupt);
     return EFI_TIMEOUT;
   }
 
@@ -419,6 +446,7 @@ MsdcReadData (
   MsdcWrite (MSDC_INT, MSDC_INT_DATA_MASK);
   MsdcWrite (MSDC_CFG, Config);
   if (EFI_ERROR (Status)) {
+    MsdcReportFailure ("data transfer", MSDC_INT, Interrupt);
     DEBUG ((DEBUG_ERROR, "MSDC0: CMD%u read failed: %r, remaining=%Lu\n",
       Opcode, Status, (UINT64)Remaining));
   }
@@ -686,7 +714,6 @@ Msdc0ReadOnlyEntryPoint (
   (VOID)ImageHandle;
   (VOID)SystemTable;
 
-  FrameBufferSerialPortClearScreen ();
   MsdcWriteDiagnostic ("MSDC0: probing controller at 0x11230000\n");
   Config = MsdcRead (MSDC_CFG);
   if ((Config == 0xFFFFFFFFU) || ((Config & MSDC_CFG_MODE) == 0)) {

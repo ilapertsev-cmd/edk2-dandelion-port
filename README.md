@@ -1,9 +1,10 @@
 # Status
 
 The dandelion build uses the 720x1600 LK framebuffer at `0x7EC50000`. Its
-visible width is 720 pixels and its scanline pitch is 736 pixels (2944 bytes);
-the bundled DTB does not encode this pitch. The framebuffer is cleared to black
-and flushed before diagnostics are drawn in white at the upper left.
+visible width is 720 pixels and its scanline pitch is 736 pixels (2944 bytes).
+BootShim marks its entry with an 8-pixel green stripe; the framebuffer serial
+library then clears the screen and flushes text diagnostics in white. SimpleFb
+and LogoDxe are omitted because they are unreliable with the MTK framebuffer.
 
 UEFI Fastboot and its WinPE-specific provider have been removed. The platform
 now includes a polling, read-only MSDC0 host for eMMC and the standard EDK2
@@ -11,15 +12,19 @@ MmcDxe, DiskIoDxe, and PartitionDxe stack. The host rejects MMC block-write,
 erase, and EXT_CSD switch commands; it has no write-data path.
 
 WinPeRamDiskDxe finds the GPT partition named `cache`, requires its size to be
-432 MiB, reads the first 320 MiB into the reserved buffer at `0x6AC50000`,
-validates its FAT32/MBR layout, registers it as a RAM disk, and sets `BootNext`
-to `\EFI\Boot\bootaa64.efi`. The controller and this boot flow still require
-validation on the Redmi 9A hardware.
+432 MiB, and reads the first 320 MiB into the reserved buffer at `0x6AC50000`
+in 1 MiB chunks. If PartitionDxe did not publish the partition handle, it
+searches the physical disk's primary GPT directly. It validates the FAT32/MBR
+layout, registers a RAM disk, and sets `BootNext` to
+`\EFI\Boot\bootaa64.efi`. The controller and boot flow still require validation
+on the Redmi 9A hardware.
 
 Boot diagnostics report MSDC0 detection, MmcDxe's eMMC initialization status,
-the cache partition size, image read completion, FAT32/MBR validation, and
-BootNext setup. Initialization or loading errors are shown with their status
-and pause for five seconds before returning control.
+the cache partition size and LBA, 64 MiB read progress, FAT32/MBR validation,
+and BootNext setup. Register timeouts show `MSDC_INT` and `SDC_STS`.
+Initialization or loading errors are shown with their EFI status and pause for
+ten seconds before returning control. The ARM generic timer calibration is set
+to 13 MHz for this device.
 
 UART works too, but for it, you must first disable FrameBufferSerialLib in MT6765Pkg.dsc
 

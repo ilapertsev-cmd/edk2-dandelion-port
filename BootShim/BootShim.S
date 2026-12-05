@@ -3,8 +3,7 @@
  * This blob is prepended to the EDK2 FD and becomes the boot.img "kernel".
  * LK decompresses it to KERNEL_ADDR (0x40080000) and jumps here.
  *
- * The display is left untouched here. SimpleFbDxe clears and flushes it before
- * publishing GOP, so the firmware logo replaces LK's screen without shim bars.
+ * A narrow green stripe confirms that LK transferred control to this shim.
  */
 
 _Head:
@@ -23,6 +22,34 @@ _StackSize:
     .long   0
 
 _Start:
+    /* Draw an 8-pixel green marker across the visible top of the panel. */
+    movz    x0, #0x0000
+    movk    x0, #0x7ec5, lsl #16
+    movz    w3, #0xff00
+    mov     x2, #8
+_MarkerRow:
+    mov     x4, #720
+_MarkerPixel:
+    str     w3, [x0], #4
+    subs    x4, x4, #1
+    b.ne    _MarkerPixel
+    add     x0, x0, #64
+    subs    x2, x2, #1
+    b.ne    _MarkerRow
+
+    /* Make the marker visible before the firmware changes cache settings. */
+    movz    x5, #0x0000
+    movk    x5, #0x7ec5, lsl #16
+    mov     x6, #23552
+    add     x6, x5, x6
+    bic     x5, x5, #63
+_MarkerFlush:
+    dc      civac, x5
+    add     x5, x5, #64
+    cmp     x5, x6
+    b.lo    _MarkerFlush
+    dsb     sy
+
     mov     x4, x1
 
     ldr     x5, _StackBase
