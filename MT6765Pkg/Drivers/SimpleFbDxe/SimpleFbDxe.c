@@ -1,10 +1,10 @@
-/* SimpleFbDxe: Simple FrameBuffer */
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
 #include "Library/FrameBufferBltLib.h"
+#include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -14,20 +14,16 @@
 #include <Uefi.h>
 
 /// Defines
-/*
- * Convert enum video_log2_bpp to bytes and bits. Note we omit the outer
- * brackets to allow multiplication by fractional pixels.
- */
 #define VNBYTES(bpix) (1 << (bpix)) / 8
 #define VNBITS(bpix) (1 << (bpix))
 
 #define FB_BITS_PER_PIXEL (32)
 #define FB_BYTES_PER_PIXEL (FB_BITS_PER_PIXEL / 8)
 
-/*
- * Bits per pixel selector. Each value n is such that the bits-per-pixel is
- * 2 ^ n
- */
+// MT6765 DISP_OVL0 layer-0 pitch reg; BIT28 enables const blend so panel pipeline ignores framebuffers byt3 as a pixel alphachan
+#define MT6765_DISP_OVL0_PITCH0  (0x1400B000U + 0x44U)
+#define MT6765_OVL_CONST_BLEND   (1U << 28)
+
 enum video_log2_bpp {
   VIDEO_BPP1 = 0,
   VIDEO_BPP2,
@@ -58,6 +54,7 @@ DISPLAY_DEVICE_PATH mDisplayDevicePath = {
 
 STATIC FRAME_BUFFER_CONFIGURE *mFrameBufferBltLibConfigure;
 STATIC UINTN                   mFrameBufferBltLibConfigureSize;
+STATIC UINT32                  mFrameBufferPixelsPerScanLine;
 
 STATIC
 EFI_STATUS
@@ -86,6 +83,18 @@ STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL mDisplay = {
     DisplayQueryMode, DisplaySetMode, DisplayBlt, NULL};
 
 STATIC
+VOID
+DisplayDisablePixelAlpha (
+    VOID
+    )
+{
+  MmioOr32 (MT6765_DISP_OVL0_PITCH0, MT6765_OVL_CONST_BLEND);
+  DEBUG ((EFI_D_INFO,
+          "SimpleFbDxe: OVL0 constant blend enabled at 0x%08x\n",
+          MT6765_DISP_OVL0_PITCH0));
+}
+
+STATIC
 EFI_STATUS
 EFIAPI
 DisplayQueryMode(
@@ -93,17 +102,28 @@ DisplayQueryMode(
     OUT UINTN *SizeOfInfo, OUT EFI_GRAPHICS_OUTPUT_MODE_INFORMATION **Info)
 {
   EFI_STATUS Status;
+
+  if (This == NULL || This->Mode == NULL || SizeOfInfo == NULL || Info == NULL ||
+      ModeNumber >= This->Mode->MaxMode) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   Status = gBS->AllocatePool(
       EfiBootServicesData, sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION),
       (VOID **)Info);
 
-  ASSERT_EFI_ERROR(Status);
+  if (EFI_ERROR(Status)) {
+    return Status;
+  }
 
   *SizeOfInfo                   = sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION);
   (*Info)->Version              = This->Mode->Info->Version;
   (*Info)->HorizontalResolution = This->Mode->Info->HorizontalResolution;
   (*Info)->VerticalResolution   = This->Mode->Info->VerticalResolution;
   (*Info)->PixelFormat          = This->Mode->Info->PixelFormat;
+  CopyMem (&(*Info)->PixelInformation,
+           &This->Mode->Info->PixelInformation,
+           sizeof (EFI_PIXEL_BITMASK));
   (*Info)->PixelsPerScanLine    = This->Mode->Info->PixelsPerScanLine;
 
   return EFI_SUCCESS;
@@ -114,6 +134,11 @@ EFI_STATUS
 EFIAPI
 DisplaySetMode(IN EFI_GRAPHICS_OUTPUT_PROTOCOL *This, IN UINT32 ModeNumber)
 {
+  if (This == NULL || This->Mode == NULL || ModeNumber >= This->Mode->MaxMode) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  This->Mode->Mode = ModeNumber;
   return EFI_SUCCESS;
 }
 
@@ -128,9 +153,14 @@ DisplayBlt(
     IN UINTN DestinationY, IN UINTN Width, IN UINTN Height,
     IN UINTN Delta OPTIONAL)
 {
-
   RETURN_STATUS Status;
   EFI_TPL       Tpl;
+
+  // Do not modify BltBuffer, the Reserved byte is not an alpha channel in GOP pixel format and changing it here corrupts callers buffers
+  if (mFrameBufferBltLibConfigure == NULL) {
+    return EFI_NOT_READY;
+  }
+
   //
   // We have to raise to TPL_NOTIFY, so we make an atomic write to the frame
   // buffer. We would not want a timer based event (Cursor, ...) to come in
@@ -140,13 +170,16 @@ DisplayBlt(
   Status = FrameBufferBlt(
       mFrameBufferBltLibConfigure, BltBuffer, BltOperation, SourceX, SourceY,
       DestinationX, DestinationY, Width, Height, Delta);
-  gBS->RestoreTPL(Tpl);
 
-  // zhuowei: hack: flush the cache manually since my memory maps are still
-  // broken
-  WriteBackInvalidateDataCacheRange(
-      (void *)mDisplay.Mode->FrameBufferBase, mDisplay.Mode->FrameBufferSize);
-  // zhuowei: end hack
+  /* The framebuffer is mapped write-back, so clean the cache lines before
+   * the display controller (which is not cache-coherent) scans them out. */
+  if (!RETURN_ERROR(Status)) {
+    WriteBackInvalidateDataCacheRange(
+        (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
+        mDisplay.Mode->FrameBufferSize);
+  }
+
+  gBS->RestoreTPL(Tpl);
 
   return RETURN_ERROR(Status) ? EFI_INVALID_PARAMETER : EFI_SUCCESS;
 }
@@ -156,35 +189,26 @@ EFIAPI
 SimpleFbDxeInitialize(
     IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 {
-
   EFI_STATUS Status             = EFI_SUCCESS;
   EFI_HANDLE hUEFIDisplayHandle = NULL;
 
-  /* Retrieve simple frame buffer from pre-SEC bootloader */
-  DEBUG(
-      (EFI_D_ERROR,
-       "SimpleFbDxe: Retrieve MIPI FrameBuffer parameters from PCD\n"));
+  DEBUG((EFI_D_ERROR, "SimpleFbDxe: Initializing FrameBuffer...\n"));
+
   UINT32 MipiFrameBufferAddr   = FixedPcdGet32(PcdMipiFrameBufferAddress);
   UINT32 MipiFrameBufferWidth  = FixedPcdGet32(PcdMipiFrameBufferWidth);
   UINT32 MipiFrameBufferHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
 
-  /* Sanity check */
-  if (MipiFrameBufferAddr == 0 || MipiFrameBufferWidth == 0 ||
-      MipiFrameBufferHeight == 0) {
+  if (MipiFrameBufferAddr == 0 || MipiFrameBufferWidth == 0 || MipiFrameBufferHeight == 0) {
     DEBUG((EFI_D_ERROR, "SimpleFbDxe: Invalid FrameBuffer parameters\n"));
     return EFI_DEVICE_ERROR;
   }
 
-  /* Prepare struct */
   if (mDisplay.Mode == NULL) {
     Status = gBS->AllocatePool(
         EfiBootServicesData, sizeof(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE),
         (VOID **)&mDisplay.Mode);
-
     ASSERT_EFI_ERROR(Status);
-    if (EFI_ERROR(Status))
-      return Status;
-
+    if (EFI_ERROR(Status)) return Status;
     ZeroMem(mDisplay.Mode, sizeof(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE));
   }
 
@@ -192,15 +216,11 @@ SimpleFbDxeInitialize(
     Status = gBS->AllocatePool(
         EfiBootServicesData, sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION),
         (VOID **)&mDisplay.Mode->Info);
-
     ASSERT_EFI_ERROR(Status);
-    if (EFI_ERROR(Status))
-      return Status;
-
+    if (EFI_ERROR(Status)) return Status;
     ZeroMem(mDisplay.Mode->Info, sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION));
   }
 
-  /* Set information */
   mDisplay.Mode->MaxMode       = 1;
   mDisplay.Mode->Mode          = 0;
   mDisplay.Mode->Info->Version = 0;
@@ -208,41 +228,50 @@ SimpleFbDxeInitialize(
   mDisplay.Mode->Info->HorizontalResolution = MipiFrameBufferWidth;
   mDisplay.Mode->Info->VerticalResolution   = MipiFrameBufferHeight;
 
-  /* SimpleFB runs on a8r8g8b8 (VIDEO_BPP32) for DB410c */
-  UINT32               LineLength = MipiFrameBufferWidth * VNBYTES(VIDEO_BPP32);
-  UINT32               FrameBufferSize    = LineLength * MipiFrameBufferHeight;
-  EFI_PHYSICAL_ADDRESS FrameBufferAddress = MipiFrameBufferAddr;
+  UINT32 LineLength = FixedPcdGet32(PcdMipiFrameBufferStride);
+  UINT64 MinimumLineLength = (UINT64)MipiFrameBufferWidth * FB_BYTES_PER_PIXEL;
 
-  mDisplay.Mode->Info->PixelsPerScanLine = MipiFrameBufferWidth;
-  mDisplay.Mode->Info->PixelFormat = PixelRedGreenBlueReserved8BitPerColor;
+  if (LineLength == 0 || (UINT64)LineLength < MinimumLineLength) {
+    DEBUG((EFI_D_ERROR,
+           "SimpleFbDxe: Invalid stride %u for width %u\n",
+           LineLength,
+           MipiFrameBufferWidth));
+    return EFI_DEVICE_ERROR;
+  }
+
+  UINTN FrameBufferSize = (UINTN)LineLength * MipiFrameBufferHeight;
+
+  mFrameBufferPixelsPerScanLine = LineLength / FB_BYTES_PER_PIXEL;
+  mDisplay.Mode->Info->PixelsPerScanLine = mFrameBufferPixelsPerScanLine;
+
+  // platform fb is laid out as BGRA8888 in a memory
+  mDisplay.Mode->Info->PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
+
   mDisplay.Mode->SizeOfInfo      = sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION);
-  mDisplay.Mode->FrameBufferBase = FrameBufferAddress;
+  mDisplay.Mode->FrameBufferBase = (EFI_PHYSICAL_ADDRESS)MipiFrameBufferAddr;
   mDisplay.Mode->FrameBufferSize = FrameBufferSize;
 
-  //
-  // Create the FrameBufferBltLib configuration.
-  //
+  // config blt
   Status = FrameBufferBltConfigure(
       (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase, mDisplay.Mode->Info,
       mFrameBufferBltLibConfigure, &mFrameBufferBltLibConfigureSize);
   if (Status == RETURN_BUFFER_TOO_SMALL) {
     mFrameBufferBltLibConfigure = AllocatePool(mFrameBufferBltLibConfigureSize);
-    if (mFrameBufferBltLibConfigure != NULL) {
-      Status = FrameBufferBltConfigure(
-          (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase, mDisplay.Mode->Info,
-          mFrameBufferBltLibConfigure, &mFrameBufferBltLibConfigureSize);
+    if (mFrameBufferBltLibConfigure == NULL) {
+      return EFI_OUT_OF_RESOURCES;
     }
-  }
-  ASSERT_EFI_ERROR(Status);
 
-  // zhuowei: clear the screen to black
-  // UEFI standard requires this, since text is white - see
-  // OvmfPkg/QemuVideoDxe/Gop.c
-  ZeroMem((void *)FrameBufferAddress, FrameBufferSize);
-  // hack: clear cache
-  WriteBackInvalidateDataCacheRange(
-      (void *)FrameBufferAddress, FrameBufferSize);
-  // zhuowei: end
+    Status = FrameBufferBltConfigure(
+        (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase, mDisplay.Mode->Info,
+        mFrameBufferBltLibConfigure, &mFrameBufferBltLibConfigureSize);
+  }
+  if (RETURN_ERROR(Status)) {
+    DEBUG((EFI_D_ERROR, "SimpleFbDxe: FrameBufferBltConfigure failed: %r\n", Status));
+    return EFI_DEVICE_ERROR;
+  }
+
+  // garden uses DISP_OVL0 for fb layer; if pix alpha blending remains enabled, Win10/11 can be rendered transparent by alpha byte even though the GOP format is otherwise correct
+  DisplayDisablePixelAlpha ();
 
   /* Register handle */
   Status = gBS->InstallMultipleProtocolInterfaces(

@@ -19,6 +19,7 @@ UINTN gWidth = FixedPcdGet32(PcdMipiFrameBufferWidth);
 // Reserve half screen for output
 UINTN gHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
 UINTN gBpp = FixedPcdGet32(PcdMipiFrameBufferPixelBpp);
+UINTN gStride = FixedPcdGet32(PcdMipiFrameBufferStride);
 
 // Module-used internal routine
 void FbConPutCharWithFactor
@@ -40,6 +41,7 @@ void FbConDrawglyph
 void FbConReset(void);
 void FbConScrollUp(void);
 void FbConFlush(void);
+void ResetFb(void);
 
 RETURN_STATUS
 EFIAPI
@@ -58,6 +60,7 @@ SerialPortInitialize
 	ArmDisableInterrupts();
 
 	// Reset console
+	ResetFb();
 	FbConReset();
 
 	// Set flag
@@ -71,23 +74,10 @@ void ResetFb(void)
 {
 	// Clear current screen.
 	char* Pixels = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
-	UINTN BgColor = FB_BGRA8888_BLACK;
 
-	// Set to black color.
-	for (UINTN i = 0; i < gWidth; i++)
-	{
-		for (UINTN j = 0; j < gHeight; j++)
-		{
-			BgColor = FB_BGRA8888_BLACK;
-			// Set pixel bit
-			for (UINTN p = 0; p < (gBpp / 8); p++)
-			{
-				*Pixels = (unsigned char)BgColor;
-				BgColor = BgColor >> 8;
-				Pixels++;
-			}
-		}
-	}
+	// Set to black color, including the LK pitch padding.
+	for (UINTN i = 0; i < gStride * gHeight; i++)
+		Pixels[i] = 0;
 }
 
 void FbConReset(void)
@@ -147,12 +137,12 @@ paint:
 	ArmDisableInterrupts();
 
 	Pixels = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
-	Pixels += m_Position.y * ((gBpp / 8) * FONT_HEIGHT * gWidth);
+	Pixels += m_Position.y * (gStride * FONT_HEIGHT);
 	Pixels += m_Position.x * scale_factor * ((gBpp / 8) * (FONT_WIDTH + 1));
 
 	FbConDrawglyph(
 		Pixels,
-		gWidth,
+		gStride / (gBpp / 8),
 		(gBpp / 8),
 		font5x12 + (c - 32) * 2,
 		scale_factor);
@@ -341,11 +331,11 @@ void FbConFlush(void)
 
 	total_x = gWidth;
 	total_y = gHeight;
-	bytes_per_bpp = (gBpp / 8);
+	bytes_per_bpp = gStride;
 
 	WriteBackInvalidateDataCacheRange(
 		(void*)FixedPcdGet32(PcdMipiFrameBufferAddress),
-		(total_x * total_y * bytes_per_bpp)
+		(bytes_per_bpp * total_y)
 	);
 }
 

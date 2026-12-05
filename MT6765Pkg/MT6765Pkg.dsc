@@ -110,12 +110,19 @@
 
   #
   # ARM General Interrupt Controller
+  # MT6765 has a GICv3: distributor at 0x0C000000, redistributors at 0x0C100000.
+  # The old GICv2 CPU-interface setup made ArmGicDxe poke the wrong registers.
   #
-  gArmTokenSpaceGuid.PcdGicDistributorBase|0x0c000000
-  gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x0c100000
+  gArmTokenSpaceGuid.PcdGicDistributorBase|0x0C000000
+  gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x00000000
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x0C100000
 
-  gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|0x12
-  gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|0x13
+  # ARM generic timer PPIs. Linux DTs use the relative numbers 13/14/11/10,
+  # EDK2 wants the absolute GIC INTIDs: 16 + 13/14/11/10 = 29/30/27/26.
+  gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|0x1D
+  gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|0x1E
+  gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|0x1B
+  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|0x1A
 
   # GUID of the UI app
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x21, 0xaa, 0x2c, 0x46, 0x14, 0x76, 0x03, 0x45, 0x83, 0x6e, 0x8a, 0xb6, 0xf4, 0x66, 0x23, 0x31 }

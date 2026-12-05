@@ -26,6 +26,7 @@
   UefiDriverEntryPoint
   BaseMemoryLib
   DebugLib
+  IoLib
   PcdLib
   FrameBufferBltLib
   CacheMaintenanceLib
@@ -38,6 +39,7 @@
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferAddress
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferWidth
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferHeight
+  gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferStride
 
 [Guids]
   gEfiMdeModulePkgTokenSpaceGuid

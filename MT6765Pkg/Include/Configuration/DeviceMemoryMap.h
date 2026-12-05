@@ -56,30 +56,37 @@ typedef struct {
 #define UNCACHED_UNBUFFERED_XN ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED
 
 static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
-/*                                                    EFI_RESOURCE_ EFI_RESOURCE_ATTRIBUTE_ EFI_MEMORY_TYPE ARM_REGION_ATTRIBUTE_
-     MemLabel(32 Char.),  MemBase,    MemSize, BuildHob, ResourceType, ResourceAttribute, MemoryType, CacheAttributes
-*/
+/*      MemLabel,              MemBase,       MemSize,      BuildHob, ResourceType, ResourceAttribute, MemoryType, CacheAttribute */
 
-//--------------------- Register ---------------------
-    {"Periphs",           0x00000000, 0x1B000000,  AddMem, MEM_RES, UNCACHEABLE,  RtCode,   NS_DEVICE},
+    /* Everything below 0x40000000 is MMIO (GIC, UART, MSDC, GPIO, PMIC, DSI...),
+     * there is no RAM there. */
+    { "MMIO Peripherals",      0x00000000, 0x40000000, AddDev, MMAP_IO, UNCACHEABLE, MmIO,   NS_DEVICE        },
 
-//--------------------- DDR --------------------- */
+    /* Xiaomi Redmi 9A (dandelion) 2 GB DDR: 0x40000000..0xC0000000.
+     * Nothing below may describe memory above 0xC0000000. */
+    { "HLOS Low",              0x40000000, 0x00C00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*   12 MB */
 
-// DDR HAVE: 0x40000000 0xc0000000
-    {"HLOS 0",            0x40000000, 0x00C00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
-    {"UEFI Stack",        0x40C00000, 0x00040000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
-    {"CPU Vectors",       0x40C40000, 0x00010000, AddMem, SYS_MEM, SYS_MEM_CAP, BsCode, WRITE_BACK},
-    {"HLOS 1",            0x40C50000, 0x0F3B0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK},
-    {"UEFI FD",           0x50000000, 0x00200000, AddMem, SYS_MEM, SYS_MEM_CAP, BsCode, WRITE_BACK},
+    { "UEFI Stack",            0x40C00000, 0x00040000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN   }, /*  256 KB */
+    { "CPU Vectors",           0x40C40000, 0x00010000, AddMem, SYS_MEM, SYS_MEM_CAP, BsCode, WRITE_BACK      }, /*   64 KB */
 
+    { "HLOS Mid",              0x40C50000, 0x06B30000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*  107 MB */
 
-    {"ATF Reserved",      0x47D80000, 0x00050000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},
-    {"SPM Reserved",      0x77FF0000, 0x00010000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},
-    {"TEE Reserved",      0x7CD00000, 0x03200000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},
-    {"SSPM Reserved",     0x7FF00000, 0x000C0000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},
-    {"SCP Reserved",      0x9F900000, 0x00600000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},
+    /* MTK SCP/SSPM/MCUPM/DSP carve-outs and ATF/TrustZone (EL3) */
+    { "MTK Reserved",          0x47780000, 0x00600000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN   }, /*    6 MB */
+    { "ATF Reserved",          0x47D80000, 0x00050000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN   }, /*  320 KB */
 
-    {"Display Reserved",  0x7BEE0000, 0x00E20000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
+    { "HLOS Main",             0x47DD0000, 0x08230000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*  130 MB */
+
+    /* BootShim copies the 2 MB FD to 0x50000000; keep the tested 16 MB window */
+    { "UEFI FD",               0x50000000, 0x01000000, AddMem, SYS_MEM, SYS_MEM_CAP, BsCode, WRITE_BACK      }, /*   16 MB */
+
+    { "HLOS High",             0x51000000, 0x2DC50000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*  733 MB */
+
+    /* LK framebuffer carve-out; PcdMipiFrameBufferAddress = 0x7EC50000 */
+    { "Display Reserved",      0x7EC50000, 0x013B0000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN   },
+
+    /* Upper 1 GB of the 2 GB DDR */
+    { "HLOS Extended",         0x80000000, 0x40000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*    1 GB */
 
     /* Terminator for MMU */
     { "Terminator", 0, 0, 0, 0, 0, 0, 0}};
