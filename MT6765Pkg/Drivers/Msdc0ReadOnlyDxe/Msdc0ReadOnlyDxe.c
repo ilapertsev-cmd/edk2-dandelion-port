@@ -32,7 +32,7 @@
 #define SDC_RESP2                  0x048
 #define SDC_RESP3                  0x04C
 #define SDC_BLK_NUM                0x050
-#define MSDC_RXDATA                0x118
+#define MSDC_RXDATA                0x01C
 
 #define MSDC_CFG_MODE              BIT0
 #define MSDC_CFG_CKPDN             BIT1
@@ -321,10 +321,18 @@ MsdcIssueCommand (
     }
 
     if ((Interrupt & MSDC_INT_CMDRDY) != 0) {
-      mResponse[0] = MsdcRead (SDC_RESP0);
-      mResponse[1] = MsdcRead (SDC_RESP1);
-      mResponse[2] = MsdcRead (SDC_RESP2);
-      mResponse[3] = MsdcRead (SDC_RESP3);
+      if (ResponseType == 2) {
+        mResponse[0] = MsdcRead (SDC_RESP3);
+        mResponse[1] = MsdcRead (SDC_RESP2);
+        mResponse[2] = MsdcRead (SDC_RESP1);
+        mResponse[3] = MsdcRead (SDC_RESP0);
+      } else {
+        mResponse[0] = MsdcRead (SDC_RESP0);
+        mResponse[1] = 0;
+        mResponse[2] = 0;
+        mResponse[3] = 0;
+      }
+
       mResponseValid = TRUE;
       MsdcWrite (MSDC_INT, MSDC_INT_CMDRDY);
       Status = EFI_SUCCESS;
@@ -592,6 +600,7 @@ MsdcSendCommand (
     case 7:
     case 9:
     case 12:
+    // CMD13 SEND_STATUS is read-only and required by MmcDxe after EXT_CSD.
     case 13:
     case 16:
     case 41:

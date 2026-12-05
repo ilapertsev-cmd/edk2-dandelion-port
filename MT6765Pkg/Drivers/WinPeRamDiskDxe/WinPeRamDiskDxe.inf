@@ -24,14 +24,13 @@
   DebugLib
   DevicePathLib
   MemoryAllocationLib
+  PrintLib
   SerialPortLib
   UefiBootManagerLib
   UefiBootServicesTableLib
-  UefiRuntimeServicesTableLib
   UefiDriverEntryPoint
 
 [Guids]
-  gEfiGlobalVariableGuid
   gEfiVirtualDiskGuid
 
 [Protocols]
