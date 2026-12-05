@@ -15,10 +15,15 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
   MT6765Pkg/MT6765Pkg.dec
 
 [LibraryClasses]
+  BaseLib
   BaseMemoryLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootManagerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   DebugLib
@@ -28,6 +33,7 @@
 
 [Protocols]
   gEfiRamDiskProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
 
 [Depex]
   gEfiRamDiskProtocolGuid

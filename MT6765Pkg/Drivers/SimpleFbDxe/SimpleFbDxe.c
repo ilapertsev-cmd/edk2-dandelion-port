@@ -192,7 +192,7 @@ SimpleFbDxeInitialize(
   EFI_STATUS Status             = EFI_SUCCESS;
   EFI_HANDLE hUEFIDisplayHandle = NULL;
 
-  DEBUG((EFI_D_ERROR, "SimpleFbDxe: Initializing FrameBuffer...\n"));
+  DEBUG((EFI_D_INFO, "SimpleFbDxe: Initializing FrameBuffer...\n"));
 
   UINT32 MipiFrameBufferAddr   = FixedPcdGet32(PcdMipiFrameBufferAddress);
   UINT32 MipiFrameBufferWidth  = FixedPcdGet32(PcdMipiFrameBufferWidth);
@@ -244,7 +244,9 @@ SimpleFbDxeInitialize(
 
   UINT64 MinimumLineLength = (UINT64)MipiFrameBufferWidth * FB_BYTES_PER_PIXEL;
 
-  if (LineLength == 0 || (UINT64)LineLength < MinimumLineLength) {
+  if ((LineLength == 0) ||
+      ((LineLength % FB_BYTES_PER_PIXEL) != 0) ||
+      ((UINT64)LineLength < MinimumLineLength)) {
     DEBUG((EFI_D_ERROR,
            "SimpleFbDxe: Invalid stride %u for width %u\n",
            LineLength,
@@ -264,6 +266,16 @@ SimpleFbDxeInitialize(
   mDisplay.Mode->FrameBufferBase = (EFI_PHYSICAL_ADDRESS)MipiFrameBufferAddr;
   mDisplay.Mode->FrameBufferSize = FrameBufferSize;
 
+  DisplayDisablePixelAlpha ();
+  ZeroMem (
+    (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
+    mDisplay.Mode->FrameBufferSize
+    );
+  WriteBackInvalidateDataCacheRange (
+    (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
+    mDisplay.Mode->FrameBufferSize
+    );
+
   // config blt
   Status = FrameBufferBltConfigure(
       (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase, mDisplay.Mode->Info,
@@ -282,9 +294,6 @@ SimpleFbDxeInitialize(
     DEBUG((EFI_D_ERROR, "SimpleFbDxe: FrameBufferBltConfigure failed: %r\n", Status));
     return EFI_DEVICE_ERROR;
   }
-
-  // garden uses DISP_OVL0 for fb layer; if pix alpha blending remains enabled, Win10/11 can be rendered transparent by alpha byte even though the GOP format is otherwise correct
-  DisplayDisablePixelAlpha ();
 
   /* Register handle */
   Status = gBS->InstallMultipleProtocolInterfaces(

@@ -94,9 +94,7 @@
 ################################################################################
 
 [PcdsFeatureFlag.common]
-  # Keep GOP disabled while diagnosing the unverified MTK framebuffer driver.
-  # FrameBufferSerialPortLib remains the firmware's on-screen debug console.
-  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|FALSE
+  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|TRUE
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutUgaSupport|FALSE
 
 [PcdsFixedAtBuild.common]
@@ -126,19 +124,13 @@
   # GUID of the UI app
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x21, 0xaa, 0x2c, 0x46, 0x14, 0x76, 0x03, 0x45, 0x83, 0x6e, 0x8a, 0xb6, 0xf4, 0x66, 0x23, 0x31 }
 
-  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|2
+  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|0
 
   gEfiMdeModulePkgTokenSpaceGuid.PcdResetOnMemoryTypeInformationChange|FALSE
 
   gEmbeddedTokenSpaceGuid.PcdMetronomeTickPeriod|1000
 
   #
-  #
-  # Fastboot
-  #
-  gEmbeddedTokenSpaceGuid.PcdAndroidFastbootUsbVendorId|0x18d1
-  gEmbeddedTokenSpaceGuid.PcdAndroidFastbootUsbProductId|0xd00d
-
   #
   # Make VariableRuntimeDxe work at emulated non-volatile variable mode.
   #
@@ -211,6 +203,7 @@
   # Platform Dxes
   #
   MT6765Pkg/Drivers/MT6765PkgDxe/MT6765PkgDxe.inf
+  MT6765Pkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
   MT6765Pkg/Drivers/LogoDxe/LogoDxe.inf
 
   #
@@ -222,17 +215,6 @@
   # USB Mass Storage Support
   #
   MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf
-
-  #
-  # USB Peripheral Support
-  #
-  EmbeddedPkg/Drivers/AndroidFastbootTransportUsbDxe/FastbootTransportUsbDxe.inf
-
-  #
-  # Fastboot
-  #
-  EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.inf
-
 
   #
   # FAT filesystem + GPT/MBR partitioning
@@ -251,11 +233,10 @@
   MT6765Pkg/AcpiTables/AcpiTables.inf
 
   #
-  # RAM disk and WinPE drivers are dispatched after ACPI and console setup.
+  # Register a preloaded WinPE RAM disk before BDS enumerates boot options.
   #
   MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
   MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
-  MT6765Pkg/Drivers/WinPeFastbootDxe/WinPeFastbootDxe.inf
 
   #
   # SMBIOS Support

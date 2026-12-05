@@ -18,6 +18,7 @@
 **/
 
 #include <Library/BootLogoLib.h>
+#include <Library/BaseLib.h>
 #include <Library/CapsuleLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/HobLib.h>
@@ -431,27 +432,49 @@ PlatformRegisterFvBootOption (
 
 STATIC
 VOID
+PlatformRemoveFastbootBootOption (
+  VOID
+  )
+{
+  EFI_STATUS                    Status;
+  EFI_BOOT_MANAGER_LOAD_OPTION  *BootOptions;
+  UINTN                         BootOptionCount;
+  UINTN                         Index;
+
+  BootOptions = EfiBootManagerGetLoadOptions (
+                  &BootOptionCount,
+                  LoadOptionTypeBoot
+                  );
+  for (Index = 0; Index < BootOptionCount; Index++) {
+    if ((BootOptions[Index].Description != NULL) &&
+        (StrCmp (BootOptions[Index].Description, L"Android Fastboot") == 0)) {
+      Status = EfiBootManagerDeleteLoadOptionVariable (
+                 BootOptions[Index].OptionNumber,
+                 LoadOptionTypeBoot
+                 );
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "Removing stale Android Fastboot option failed: %r\n", Status));
+      }
+    }
+  }
+
+  EfiBootManagerFreeLoadOptions (BootOptions, BootOptionCount);
+}
+
+STATIC
+VOID
 PlatformRegisterOptionsAndKeys (
   VOID
   )
 {
-  INTN ShellOption;
-  STATIC CONST EFI_GUID AndroidFastbootAppFileGuid =
-    { 0x9588502a, 0x5370, 0x11e3, { 0x86, 0x31, 0xd7, 0xc5, 0x95, 0x13, 0x64, 0xc8 } };
+  PlatformRemoveFastbootBootOption ();
 
   PlatformRegisterFvBootOption (
-    &AndroidFastbootAppFileGuid,
-    L"Android Fastboot",
+    &gUefiShellFileGuid,
+    L"UEFI Shell",
     LOAD_OPTION_ACTIVE,
-    0
+    MAX_UINTN
     );
-
-  ShellOption = PlatformRegisterFvBootOption (
-                 &gUefiShellFileGuid,
-                 L"UEFI Shell",
-                 LOAD_OPTION_ACTIVE,
-                 MAX_UINTN
-                 );
 }
 
 STATIC
@@ -626,6 +649,9 @@ PlatformBootManagerWaitCallback (
   EFI_STATUS                          Status;
 
   Timeout = PcdGet16 (PcdPlatformBootTimeOut);
+  if (Timeout == 0) {
+    return;
+  }
 
   Black.Raw = 0x00000000;
   White.Raw = 0x00FFFFFF;

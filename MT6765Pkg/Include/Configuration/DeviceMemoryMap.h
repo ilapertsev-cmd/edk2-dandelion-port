@@ -82,8 +82,8 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
 
     { "HLOS High",             0x51000000, 0x19C50000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*  413 MB */
 
-    /* Fixed 320 MB FAT32 WinPE RAM-disk image, loaded at 0x6AC50000. */
-    { "WinPE RAM Disk",        0x6AC50000, 0x14000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN   }, /*  320 MB */
+    /* Preserve the fixed WinPE RAM-disk window for a preloaded image. */
+    { "WinPE RAM Disk",        0x6AC50000, 0x14000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN }, /*  320 MB */
 
     /* LK framebuffer carve-out; PcdMipiFrameBufferAddress = 0x7EC50000 */
     { "Display Reserved",      0x7EC50000, 0x013B0000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN   },

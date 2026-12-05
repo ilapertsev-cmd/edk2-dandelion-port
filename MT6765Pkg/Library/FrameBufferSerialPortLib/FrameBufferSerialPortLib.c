@@ -60,10 +60,8 @@ SerialPortInitialize
 	InterruptState = ArmGetInterruptState();
 	ArmDisableInterrupts();
 
-	// Reset console
-	ResetFb();
+	// Reset text state without clearing the framebuffer on every DXE module.
 	FbConReset();
-	FbConFlush();
 
 	// Set flag
 	m_Initialized = TRUE;

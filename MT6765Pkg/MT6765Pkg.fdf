@@ -137,6 +137,7 @@ READ_LOCK_STATUS   = TRUE
   # Platform Dxes
   #
   INF MT6765Pkg/Drivers/MT6765PkgDxe/MT6765PkgDxe.inf
+  INF MT6765Pkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
   INF MT6765Pkg/Drivers/LogoDxe/LogoDxe.inf
 
   #
@@ -148,16 +149,6 @@ READ_LOCK_STATUS   = TRUE
   # USB Mass Storage Support
   #
   INF MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf
-
-  #
-  # USB Peripheral Support
-  #
-  INF EmbeddedPkg/Drivers/AndroidFastbootTransportUsbDxe/FastbootTransportUsbDxe.inf
-
-  #
-  # Fastboot
-  #
-  INF EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.inf
 
   #
   # FAT filesystem + GPT/MBR partitioning
@@ -180,11 +171,10 @@ READ_LOCK_STATUS   = TRUE
   INF RuleOverride = ACPITABLE MT6765Pkg/AcpiTables/AcpiTables.inf
 
   #
-  # RAM disk and WinPE drivers are dispatched after ACPI and console setup.
+  # Register a preloaded WinPE RAM disk before BDS enumerates boot options.
   #
   INF MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
   INF MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
-  INF MT6765Pkg/Drivers/WinPeFastbootDxe/WinPeFastbootDxe.inf
 
   #
   # SMBIOS Support
