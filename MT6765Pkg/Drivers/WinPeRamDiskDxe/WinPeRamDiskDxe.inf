@@ -21,8 +21,8 @@
 [LibraryClasses]
   BaseLib
   BaseMemoryLib
-  DebugLib
   DevicePathLib
+  IoLib
   MemoryAllocationLib
   PrintLib
   SerialPortLib

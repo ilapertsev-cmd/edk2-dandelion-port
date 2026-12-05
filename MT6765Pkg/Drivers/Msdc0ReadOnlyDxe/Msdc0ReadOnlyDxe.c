@@ -538,7 +538,6 @@ MsdcNotifyState (
       MsdcWriteDiagnostic ("MmcDxe: eMMC entered standby state\n");
       break;
     case MmcTransferState:
-      MsdcWriteDiagnostic ("MmcDxe: eMMC entered transfer state\n");
       break;
     default:
       break;

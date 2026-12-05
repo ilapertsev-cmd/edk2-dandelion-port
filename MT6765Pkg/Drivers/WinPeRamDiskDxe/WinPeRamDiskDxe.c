@@ -5,12 +5,12 @@
 #include <Uefi.h>
 #include <Library/BaseLib.h>
 #include <Library/DevicePathLib.h>
+#include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
 #include <Library/SerialPortLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
-#include <Library/DebugLib.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/PartitionInfo.h>
@@ -25,6 +25,7 @@
 #define WINPE_PROGRESS_INTERVAL    0x04000000U
 
 STATIC BOOLEAN  mUseConsoleOut;
+STATIC BOOLEAN  mSummaryOutput;
 
 STATIC
 VOID
@@ -36,13 +37,16 @@ WinPeWriteDiagnostic16 (
   CHAR8       Buffer[256];
   UINTN       Count;
 
+  if (!mSummaryOutput) {
+    return;
+  }
+
   if (mUseConsoleOut && (gST->ConOut != NULL)) {
     Status = gST->ConOut->OutputString (gST->ConOut, (CHAR16 *)Message);
     if (!EFI_ERROR (Status)) {
       return;
     }
 
-    DEBUG ((DEBUG_ERROR, "WinPE: ConOut OutputString failed: %r\n", Status));
     mUseConsoleOut = FALSE;
     SerialPortInitialize ();
   }
@@ -102,32 +106,94 @@ WinPePrepareConsole (
       mUseConsoleOut = TRUE;
       return;
     }
-
-    DEBUG ((DEBUG_ERROR, "WinPE: text console setup failed: %r; using framebuffer serial\n", Status));
   }
 
   SerialPortInitialize ();
 }
 
 STATIC
-EFI_STATUS
-WinPeReportFailure (
-  IN EFI_STATUS   Status,
-  IN CONST CHAR8  *Stage
+VOID
+WinPePrintStatusSummary (
+  IN CONST EFI_STATUS  *Statuses
   )
 {
-  CHAR16  Message[160];
+  CHAR16  Message[96];
+  UINTN   Index;
 
-  UnicodeSPrint (
-    Message,
-    sizeof (Message),
-    L"WinPE: %a failed: %r; waiting 15 seconds\n",
-    Stage,
-    Status
-    );
-  WinPeWriteDiagnostic16 (Message);
-  DEBUG ((DEBUG_ERROR, "WinPE: %a failed: %r\n", Stage, Status));
-  gBS->Stall (WINPE_ERROR_STALL_US);
+  mSummaryOutput = TRUE;
+  for (Index = 0; Index < 5; Index++) {
+    UnicodeSPrint (
+      Message,
+      sizeof (Message),
+      L"[%u] %a: %r\n",
+      (UINT32)(Index + 1),
+      (Index == 0) ? "Watchdog" :
+      (Index == 1) ? "BlockIo enumeration" :
+      (Index == 2) ? "Cache GPT/read/MBR" :
+      (Index == 3) ? "RAM disk register/connect" :
+                     "LoadImage/StartImage",
+      Statuses[Index]
+      );
+    WinPeWriteDiagnostic16 (Message);
+  }
+
+  mSummaryOutput = FALSE;
+}
+
+STATIC
+EFI_STATUS
+WinPeConnectRamDiskController (
+  IN EFI_DEVICE_PATH_PROTOCOL  *RamDiskDevicePath
+  )
+{
+  EFI_STATUS              Status;
+  EFI_HANDLE              *Handles;
+  EFI_HANDLE              RamDiskHandle;
+  EFI_BLOCK_IO_PROTOCOL   *BlockIo;
+  EFI_DEVICE_PATH_PROTOCOL *HandlePath;
+  UINTN                   HandleCount;
+  UINTN                   Index;
+  UINTN                   DevicePathSize;
+
+  Handles = NULL;
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiBlockIoProtocolGuid,
+                  NULL,
+                  &HandleCount,
+                  &Handles
+                  );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  DevicePathSize = GetDevicePathSize (RamDiskDevicePath);
+  Status = EFI_NOT_FOUND;
+  for (Index = 0; Index < HandleCount; Index++) {
+    if (EFI_ERROR (gBS->HandleProtocol (
+                         Handles[Index],
+                         &gEfiBlockIoProtocolGuid,
+                         (VOID **)&BlockIo
+                         ))) {
+      continue;
+    }
+
+    HandlePath = DevicePathFromHandle (Handles[Index]);
+    if ((HandlePath == NULL) ||
+        (GetDevicePathSize (HandlePath) != DevicePathSize) ||
+        (CompareMem (HandlePath, RamDiskDevicePath, DevicePathSize) != 0)) {
+      continue;
+    }
+
+    RamDiskHandle = Handles[Index];
+    Status = gBS->ConnectController (RamDiskHandle, NULL, NULL, TRUE);
+    break;
+  }
+
+  if (Handles != NULL) {
+    FreePool (Handles);
+  }
+
   return Status;
 }
 
@@ -170,12 +236,6 @@ WinPeReadImageFromBlockIo (
                         (VOID *)(UINTN)(WINPE_RAM_DISK_BASE + Offset)
                         );
     if (EFI_ERROR (Status)) {
-      DEBUG ((
-        DEBUG_ERROR,
-        "WinPE: cache read failed at %Lu MiB: %r\n",
-        (UINT64)(Offset / 0x00100000),
-        Status
-        ));
       return Status;
     }
 
@@ -465,11 +525,14 @@ WinPeReadCacheFromRawGpt (
     CacheMatches     = 0;
     CacheStartingLba = 0;
     for (EntryIndex = 0; EntryIndex < EntryCount; EntryIndex++) {
-      if (CompareMem (
-            Entries[EntryIndex].PartitionName,
-            L"cache",
-            sizeof (L"cache")
-            ) == 0) {
+      if ((CompareMem (
+             Entries[EntryIndex].PartitionName,
+             L"cache",
+             sizeof (L"cache")
+             ) == 0) ||
+          ((Entries[EntryIndex].EndingLBA >= Entries[EntryIndex].StartingLBA) &&
+              ((Entries[EntryIndex].EndingLBA - Entries[EntryIndex].StartingLBA) ==
+               (ExpectedBlockCount - 1)))) {
         CacheMatches++;
         if (CacheMatches == 1) {
           CacheStartingLba = Entries[EntryIndex].StartingLBA;
@@ -565,11 +628,14 @@ WinPeReadCacheImage (
     }
 
     if ((PartitionInfo->Type != PARTITION_TYPE_GPT) ||
-        (CompareMem (
-           PartitionInfo->Info.Gpt.PartitionName,
-           L"cache",
-           sizeof (L"cache")
-           ) != 0)) {
+        ((CompareMem (
+            PartitionInfo->Info.Gpt.PartitionName,
+            L"cache",
+            sizeof (L"cache")
+            ) != 0) &&
+         ((PartitionInfo->Info.Gpt.EndingLBA < PartitionInfo->Info.Gpt.StartingLBA) ||
+          ((PartitionInfo->Info.Gpt.EndingLBA - PartitionInfo->Info.Gpt.StartingLBA) !=
+           (ExpectedBlockCount - 1))))) {
       continue;
     }
 
@@ -660,6 +726,7 @@ WinPeLoadAndStartImage (
   UINTN                            ExitDataSize;
   CHAR16                           *ExitData;
   CHAR16                           Message[160];
+  EFI_STATUS                       UnloadStatus;
 
   EfiBootManagerConnectAll ();
   Status = gBS->LocateHandleBuffer (
@@ -677,7 +744,7 @@ WinPeLoadAndStartImage (
       Status
       );
     WinPeWriteDiagnostic16 (Message);
-    return WinPeReportFailure (Status, "filesystem lookup");
+    return Status;
   }
 
   RamDiskPathLength = GetDevicePathSize (RamDiskDevicePath) -
@@ -776,12 +843,13 @@ WinPeLoadAndStartImage (
       );
     WinPeWriteDiagnostic16 (Message);
 
-    if (EFI_ERROR (gBS->UnloadImage (LoadedImage))) {
-      DEBUG ((DEBUG_WARN, "WinPE: UnloadImage failed after StartImage returned\n"));
+    UnloadStatus = gBS->UnloadImage (LoadedImage);
+    if (EFI_ERROR (UnloadStatus)) {
+      Status = UnloadStatus;
     }
 
     FreePool (Handles);
-    return WinPeReportFailure (Status, "StartImage");
+    return Status;
   }
 
   FreePool (Handles);
@@ -793,7 +861,7 @@ WinPeLoadAndStartImage (
     );
   WinPeWriteDiagnostic16 (Message);
 
-  return WinPeReportFailure (Status, "LoadImage");
+  return Status;
 }
 
 EFI_STATUS
@@ -804,52 +872,56 @@ WinPeRamDiskEntryPoint (
   )
 {
   EFI_STATUS                Status;
+  EFI_STATUS                Statuses[5];
   EFI_RAM_DISK_PROTOCOL     *RamDisk;
   EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
   CONST UINT8               *Image;
   UINT16                    MbrSignature;
   BOOLEAN                   ValidImage;
-  CHAR16                    Message[160];
+  UINTN                     Index;
 
   (VOID)SystemTable;
 
+  MmioWrite32 (0x10007000, 0x22000000);
+  RamDisk   = NULL;
+  DevicePath = NULL;
+  for (Index = 0; Index < ARRAY_SIZE (Statuses); Index++) {
+    Statuses[Index] = EFI_NOT_STARTED;
+  }
+
+  Statuses[0] = EFI_SUCCESS;
   WinPePrepareConsole ();
-  WinPeWriteDiagnostic ("WinPE RAM-disk loader started\n");
   EfiBootManagerConnectAll ();
   Status = WinPeReportBlockIo ();
+  Statuses[1] = Status;
   if (EFI_ERROR (Status)) {
-    return WinPeReportFailure (Status, "BlockIo enumeration");
+    goto Done;
   }
 
   Status = WinPeReadCacheImage ();
   Image        = (CONST UINT8 *)(UINTN)WINPE_RAM_DISK_BASE;
-  MbrSignature = (UINT16)Image[510] | ((UINT16)Image[511] << 8);
-  UnicodeSPrint (
-    Message,
-    sizeof (Message),
-    L"[3] Read 320 MiB to 0x6AC50000: %r, sig=0x%04x\n",
-    Status,
-    MbrSignature
-    );
-  WinPeWriteDiagnostic16 (Message);
   if (EFI_ERROR (Status)) {
-    return WinPeReportFailure (Status, "cache partition read");
+    Statuses[2] = Status;
+    goto Done;
   }
 
+  MbrSignature = (UINT16)Image[510] | ((UINT16)Image[511] << 8);
   ValidImage = WinPeIsValidImage (Image, (UINTN)WINPE_RAM_DISK_SIZE);
-  if (!ValidImage) {
-    WinPeWriteDiagnostic ("[3] FAT32 image signature: INVALID\n");
-    return WinPeReportFailure (EFI_COMPROMISED_DATA, "FAT32 image validation");
+  Statuses[2] = ValidImage ? EFI_SUCCESS : EFI_COMPROMISED_DATA;
+  if (!ValidImage || (MbrSignature != 0xAA55)) {
+    Status = EFI_COMPROMISED_DATA;
+    Statuses[2] = EFI_COMPROMISED_DATA;
+    goto Done;
   }
 
-  WinPeWriteDiagnostic ("WinPE FAT32 image signature: valid\n");
   Status = gBS->LocateProtocol (
                   &gEfiRamDiskProtocolGuid,
                   NULL,
                   (VOID **)&RamDisk
                   );
   if (EFI_ERROR (Status)) {
-    return WinPeReportFailure (Status, "RamDiskDxe protocol lookup");
+    Statuses[3] = Status;
+    goto Done;
   }
 
   DevicePath = NULL;
@@ -865,21 +937,41 @@ WinPeRamDiskEntryPoint (
   }
 
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "WinPE RAM disk registration failed: %r\n", Status));
-    return WinPeReportFailure (Status, "RAM-disk registration");
+    Statuses[3] = Status;
+    goto Done;
   }
 
-  WinPeWriteDiagnostic ("WinPE RAM disk registered; launching bootaa64.efi\n");
-  Status = WinPeLoadAndStartImage (ImageHandle, DevicePath);
+  Status = WinPeConnectRamDiskController (DevicePath);
   if (EFI_ERROR (Status)) {
+    Statuses[3] = Status;
+    goto Done;
+  }
+
+  Statuses[3] = EFI_SUCCESS;
+  Status = WinPeLoadAndStartImage (ImageHandle, DevicePath);
+  Statuses[4] = Status;
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+
+Done:
+  if ((DevicePath != NULL) && (RamDisk != NULL) && EFI_ERROR (Status)) {
     EFI_STATUS  UnregisterStatus;
 
     UnregisterStatus = RamDisk->Unregister (DevicePath);
-    if (EFI_ERROR (UnregisterStatus)) {
-      DEBUG ((DEBUG_ERROR, "WinPE RAM disk cleanup failed: %r\n", UnregisterStatus));
+    if (EFI_ERROR (UnregisterStatus) && !EFI_ERROR (Statuses[3])) {
+      Statuses[3] = UnregisterStatus;
     }
   }
 
-  FreePool (DevicePath);
+  if (DevicePath != NULL) {
+    FreePool (DevicePath);
+  }
+
+  WinPePrintStatusSummary (Statuses);
+  if (EFI_ERROR (Status)) {
+    gBS->Stall (WINPE_ERROR_STALL_US);
+  }
+
   return Status;
 }
