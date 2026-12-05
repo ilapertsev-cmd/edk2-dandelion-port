@@ -1,0 +1,25 @@
+name: build
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential uuid-dev iasl nasm python3 python3-distutils gcc-aarch64-linux-gnu mkbootimg
+      - name: Prepare EDK2
+        run: |
+          git clone --recursive --depth 1 -b edk2-stable202302 https://github.com/tianocore/edk2.git
+          git clone --depth 1 https://github.com/tianocore/edk2-platforms.git
+          PYTHON_COMMAND=python3 make -C edk2/BaseTools -j$(nproc)
+      - name: Build boot-uefi.img
+        run: ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boot-uefi
+          path: boot-uefi.img
+          if-no-files-found: error
