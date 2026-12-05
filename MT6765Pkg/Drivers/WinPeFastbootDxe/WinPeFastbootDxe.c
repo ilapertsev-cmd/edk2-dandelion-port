@@ -20,6 +20,27 @@
 
 STATIC EFI_EVENT                       mWinPeBootEvent;
 STATIC EFI_BOOT_MANAGER_LOAD_OPTION    mWinPeBootOption;
+STATIC EFI_DEVICE_PATH_PROTOCOL        *mWinPeRamDiskDevicePath;
+
+STATIC
+VOID
+WinPeUnregisterRamDisk (
+  IN EFI_RAM_DISK_PROTOCOL  *RamDisk
+  )
+{
+  EFI_STATUS  Status;
+
+  if (mWinPeRamDiskDevicePath == NULL) {
+    return;
+  }
+
+  Status = RamDisk->Unregister (mWinPeRamDiskDevicePath);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "WinPE RAM disk unregister failed: %r\n", Status));
+  } else {
+    mWinPeRamDiskDevicePath = NULL;
+  }
+}
 
 STATIC
 EFI_STATUS
@@ -168,7 +189,7 @@ WinPeFastbootFlash (
     return EFI_INVALID_PARAMETER;
   }
 
-  if (mWinPeBootEvent != NULL) {
+  if ((mWinPeBootEvent != NULL) || (mWinPeRamDiskDevicePath != NULL)) {
     return EFI_ALREADY_STARTED;
   }
 
@@ -193,10 +214,10 @@ WinPeFastbootFlash (
     return Status;
   }
 
+  mWinPeRamDiskDevicePath = RamDiskDevicePath;
   Status = WinPeFindBootOption (RamDiskDevicePath, &mWinPeBootOption);
   if (EFI_ERROR (Status)) {
-    RamDisk->Unregister (RamDiskDevicePath);
-    FreePool (RamDiskDevicePath);
+    WinPeUnregisterRamDisk (RamDisk);
     return Status;
   }
 
@@ -209,8 +230,7 @@ WinPeFastbootFlash (
                   );
   if (EFI_ERROR (Status)) {
     EfiBootManagerFreeLoadOption (&mWinPeBootOption);
-    RamDisk->Unregister (RamDiskDevicePath);
-    FreePool (RamDiskDevicePath);
+    WinPeUnregisterRamDisk (RamDisk);
     return Status;
   }
 
@@ -219,12 +239,10 @@ WinPeFastbootFlash (
     gBS->CloseEvent (mWinPeBootEvent);
     mWinPeBootEvent = NULL;
     EfiBootManagerFreeLoadOption (&mWinPeBootOption);
-    RamDisk->Unregister (RamDiskDevicePath);
-    FreePool (RamDiskDevicePath);
+    WinPeUnregisterRamDisk (RamDisk);
     return Status;
   }
 
-  FreePool (RamDiskDevicePath);
   DEBUG ((DEBUG_INFO, "WinPE RAM disk registered; boot scheduled in 1 second.\n"));
   return EFI_SUCCESS;
 }

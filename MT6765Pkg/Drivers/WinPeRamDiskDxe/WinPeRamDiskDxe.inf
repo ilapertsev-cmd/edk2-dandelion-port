@@ -15,9 +15,9 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  MT6765Pkg/MT6765Pkg.dec
 
 [LibraryClasses]
-  MemoryAllocationLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   DebugLib

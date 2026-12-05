@@ -5,7 +5,6 @@
 #include <Uefi.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/DebugLib.h>
-#include <Library/MemoryAllocationLib.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/RamDisk.h>
 
@@ -53,10 +52,6 @@ WinPeRamDiskEntryPoint (
       ));
   } else {
     DEBUG ((DEBUG_ERROR, "WinPE RAM disk registration failed: %r\n", Status));
-  }
-
-  if (DevicePath != NULL) {
-    FreePool (DevicePath);
   }
 
   return Status;
