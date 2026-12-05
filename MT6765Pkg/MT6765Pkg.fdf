@@ -111,7 +111,6 @@ READ_LOCK_STATUS   = TRUE
   #
   # Multiple Console IO support
   #
-  INF MT6765Pkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
   INF MdeModulePkg/Universal/Console/ConPlatformDxe/ConPlatformDxe.inf
   INF MT6765Pkg/Drivers/ConSplitterDxe/ConSplitterDxe.inf
   INF MT6765Pkg/Drivers/GraphicsConsoleDxe/GraphicsConsoleDxe.inf
@@ -159,9 +158,6 @@ READ_LOCK_STATUS   = TRUE
   # Fastboot
   #
   INF EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.inf
-  INF MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
-  INF MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
-  INF MT6765Pkg/Drivers/WinPeFastbootDxe/WinPeFastbootDxe.inf
 
   #
   # FAT filesystem + GPT/MBR partitioning
@@ -182,6 +178,13 @@ READ_LOCK_STATUS   = TRUE
   INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
   INF MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
   INF RuleOverride = ACPITABLE MT6765Pkg/AcpiTables/AcpiTables.inf
+
+  #
+  # RAM disk and WinPE drivers are dispatched after ACPI and console setup.
+  #
+  INF MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
+  INF MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
+  INF MT6765Pkg/Drivers/WinPeFastbootDxe/WinPeFastbootDxe.inf
 
   #
   # SMBIOS Support

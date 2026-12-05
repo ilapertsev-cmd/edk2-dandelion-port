@@ -334,10 +334,15 @@ WinPeFastbootEntryPoint (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  return gBS->InstallProtocolInterface (
-                &ImageHandle,
-                &gAndroidFastbootPlatformProtocolGuid,
-                EFI_NATIVE_INTERFACE,
-                &mWinPeFastbootProtocol
-                );
+  EFI_STATUS  Status;
+
+  DEBUG ((DEBUG_INFO, "WinPeFastbootDxe: installing Android Fastboot platform protocol\n"));
+  Status = gBS->InstallProtocolInterface (
+                  &ImageHandle,
+                  &gAndroidFastbootPlatformProtocolGuid,
+                  EFI_NATIVE_INTERFACE,
+                  &mWinPeFastbootProtocol
+                  );
+  DEBUG ((DEBUG_INFO, "WinPeFastbootDxe: protocol installation returned %r\n", Status));
+  return Status;
 }

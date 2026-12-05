@@ -94,9 +94,9 @@
 ################################################################################
 
 [PcdsFeatureFlag.common]
-  ## If TRUE, Graphics Output Protocol will be installed on virtual handle created by ConsplitterDxe.
-  #  It could be set FALSE to save size.
-  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|TRUE
+  # Keep GOP disabled while diagnosing the unverified MTK framebuffer driver.
+  # FrameBufferSerialPortLib remains the firmware's on-screen debug console.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|FALSE
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutUgaSupport|FALSE
 
 [PcdsFixedAtBuild.common]
@@ -211,7 +211,6 @@
   # Platform Dxes
   #
   MT6765Pkg/Drivers/MT6765PkgDxe/MT6765PkgDxe.inf
-  MT6765Pkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
   MT6765Pkg/Drivers/LogoDxe/LogoDxe.inf
 
   #
@@ -233,9 +232,6 @@
   # Fastboot
   #
   EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.inf
-  MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
-  MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
-  MT6765Pkg/Drivers/WinPeFastbootDxe/WinPeFastbootDxe.inf
 
 
   #
@@ -253,6 +249,13 @@
   MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
   MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
   MT6765Pkg/AcpiTables/AcpiTables.inf
+
+  #
+  # RAM disk and WinPE drivers are dispatched after ACPI and console setup.
+  #
+  MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
+  MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
+  MT6765Pkg/Drivers/WinPeFastbootDxe/WinPeFastbootDxe.inf
 
   #
   # SMBIOS Support

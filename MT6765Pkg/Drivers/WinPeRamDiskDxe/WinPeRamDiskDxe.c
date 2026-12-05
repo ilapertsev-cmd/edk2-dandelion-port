@@ -21,6 +21,8 @@ WinPeRamDiskEntryPoint (
   EFI_RAM_DISK_PROTOCOL     *RamDisk;
   EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
 
+  DEBUG ((DEBUG_INFO, "WinPeRamDiskDxe: entry\n"));
+
   if (!WinPeIsValidImage ((CONST VOID *)(UINTN)WINPE_RAM_DISK_BASE, WINPE_RAM_DISK_SIZE)) {
     DEBUG ((DEBUG_INFO, "WinPE RAM disk image is not preloaded; skipping registration.\n"));
     return EFI_SUCCESS;

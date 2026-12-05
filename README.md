@@ -1,7 +1,12 @@
 # Status
 Boots to UEFI Shell
 
-SimpleFbDxe is broken due to weird mtk fb, while FrameBufferSerialLib works fine
+SimpleFbDxe is broken due to weird MTK fb, while FrameBufferSerialPortLib works fine.
+
+The current dandelion diagnostic build omits SimpleFbDxe/GOP and routes
+DEBUG_ERROR, DEBUG_INFO, DEBUG_LOAD, and DEBUG_DISPATCH through
+FrameBufferSerialPortLib (720x1600, 2944-byte stride). GOP-dependent graphics,
+including the WinPE display, are unavailable until a working GOP driver is restored.
 
 UART works too, but for it, you must first disable FrameBufferSerialLib in MT6765Pkg.dsc
 
