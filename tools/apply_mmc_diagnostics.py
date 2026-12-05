@@ -157,6 +157,12 @@ def main():
         b"  BaseLib\n  UefiLib\n  DebugLib\n  SerialPortLib\n  UefiDriverEntryPoint",
         b"  SerialPortLib",
     )
+    replace_once(
+        inf,
+        b"  SerialPortLib\n  UefiDriverEntryPoint",
+        b"  SerialPortLib\n  TimerLib\n  UefiDriverEntryPoint",
+        b"  TimerLib",
+    )
 
 
 if __name__ == "__main__":
