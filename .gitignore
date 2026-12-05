@@ -1,4 +1,6 @@
-4
 boot-uefi.img
 edk2
 edk2-platforms
+BootShim/BootShim.bin
+BootShim/BootShim.elf
+tools/__pycache__

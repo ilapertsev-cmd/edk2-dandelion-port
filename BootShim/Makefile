@@ -4,7 +4,7 @@ CROSS_COMPILE     = $(TARGET)-
 CC                = $(CROSS_COMPILE)gcc
 OBJCOPY           = $(CROSS_COMPILE)objcopy
 
-all: BootShim.elf BootShim.bin
+all: BootShim.bin
 
 BootShim.bin: BootShim.elf
 	$(OBJCOPY) -O binary $< $@
@@ -12,4 +12,7 @@ BootShim.bin: BootShim.elf
 BootShim.elf: BootShim.S
 	$(CC) -c $< -o $@ -DUEFI_BASE=$(UEFI_BASE) -DUEFI_SIZE=$(UEFI_SIZE) -DFB_BASE=$(FB_BASE)
 
-BootShim.S:
+clean:
+	rm -f BootShim.elf BootShim.bin
+
+.PHONY: all clean

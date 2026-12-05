@@ -2,16 +2,27 @@
 # based on the instructions from edk2-platform
 set -e
 . build_common.sh
+
+# The v2 "dtb" field is copied by LK to tags_addr and then merged with the
+# dconfig-dt overlay read from the boot_para partition.  A foreign or
+# truncated DTB makes ufdt_apply_overlay() fail and LK panics with
+# "dconfig DT overlay failed, system not bootable" - the phone then reboots
+# right after the Redmi logo.  Refuse to package a bad blob.
+python3 tools/verify_dtb.py blobs/dtb
+
 ./build_bootshim.sh
 GCC5_AARCH64_PREFIX=aarch64-linux-gnu- build -j$(nproc) -s -n 0 -a AARCH64 -t GCC5 -p MT6765Pkg/Devices/dandelion.dsc
 cat BootShim/BootShim.bin workspace/Build/MT6765Pkg/DEBUG_GCC5/FV/MT6765PKG_UEFI.fd > workspace/UEFI
 gzip -f workspace/UEFI
+
 # Packaging values below are byte-for-byte identical to the stock Redmi 9A
-# (dandelion) boot.img v2 header:
+# (dandelion, V12.5.7.0.RCDRUXM) boot.img v2 header:
 #   page_size 2048, base 0x40078000, kernel 0x40080000, ramdisk 0x51B00000,
-#   second 0x40F00000, tags/dtb 0x47880000.
+#   second 0x40F00000, tags/dtb 0x47880000, os_version 11.0.0 / 2022-11.
 mkbootimg \
-	--cmdline "bootopt=64S3,32N2,64N2 buildvariant=userdebug" \
+	--cmdline "bootopt=64S3,32N2,64N2 buildvariant=user" \
+	--os_version 11.0.0 \
+	--os_patch_level 2022-11 \
 	--kernel workspace/UEFI.gz \
 	--ramdisk blobs/initramfs \
 	--base 0x40078000 \
@@ -23,3 +34,5 @@ mkbootimg \
 	--header_version 2 \
 	--dtb blobs/dtb \
 	-o boot-uefi.img
+
+python3 tools/verify_bootimg.py boot-uefi.img blobs/dtb
