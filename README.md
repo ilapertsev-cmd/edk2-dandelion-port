@@ -8,6 +8,11 @@ DEBUG_ERROR, DEBUG_INFO, DEBUG_LOAD, and DEBUG_DISPATCH through
 FrameBufferSerialPortLib (720x1600, 2944-byte stride). GOP-dependent graphics,
 including the WinPE display, are unavailable until a working GOP driver is restored.
 
+The USB Fastboot transport is only an adapter; this tree has no USB device-controller
+driver that produces `USB_DEVICE_PROTOCOL` for the MT6765 MUSB controller. The
+included `UsbBusDxe` is host-side and cannot make the phone enumerate as a device.
+Fastboot over USB will remain unavailable until a board-specific MUSB UDC driver is added.
+
 UART works too, but for it, you must first disable FrameBufferSerialLib in MT6765Pkg.dsc
 
 # Building

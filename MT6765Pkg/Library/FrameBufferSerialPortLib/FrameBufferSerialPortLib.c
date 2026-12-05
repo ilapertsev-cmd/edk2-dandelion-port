@@ -63,6 +63,7 @@ SerialPortInitialize
 	// Reset console
 	ResetFb();
 	FbConReset();
+	FbConFlush();
 
 	// Set flag
 	m_Initialized = TRUE;

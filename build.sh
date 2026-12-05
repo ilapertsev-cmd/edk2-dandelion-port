@@ -60,7 +60,70 @@ new = """  if (mNumDataBytes > 0x14000000ULL) {
 if old not in text:
     raise SystemExit("Fastboot allocation pattern not found")
 text = text.replace(old, new)
+
+old_imports = """#include <Protocol/AndroidFastbootTransport.h>
+#include <Protocol/AndroidFastbootPlatform.h>
+#include <Protocol/SimpleTextOut.h>"""
+new_imports = """#include <Protocol/UsbDevice.h>
+#include <Protocol/AndroidFastbootTransport.h>
+#include <Protocol/AndroidFastbootPlatform.h>
+#include <Protocol/SimpleTextOut.h>"""
+if old_imports not in text:
+    raise SystemExit("Fastboot protocol include pattern not found")
+text = text.replace(old_imports, new_imports)
+
+old_locals = """  EFI_INPUT_KEY                   Key;
+
+  mDataBuffer = NULL;"""
+new_locals = """  EFI_INPUT_KEY                   Key;
+  USB_DEVICE_PROTOCOL             *UsbDevice;
+  EFI_STATUS                      UsbDeviceStatus;
+
+  DEBUG ((DEBUG_INFO, "FastbootApp: entry\\n"));
+  mDataBuffer = NULL;"""
+if old_locals not in text:
+    raise SystemExit("Fastboot app entry pattern not found")
+text = text.replace(old_locals, new_locals)
+
+old_transport_error = """  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "Fastboot: Couldn't open Fastboot Transport Protocol: %r\\n", Status));
+    return Status;
+  }"""
+new_transport_error = """  if (EFI_ERROR (Status)) {
+    UsbDeviceStatus = gBS->LocateProtocol (
+                            &gUsbDeviceProtocolGuid,
+                            NULL,
+                            (VOID **)&UsbDevice
+                            );
+    if (EFI_ERROR (UsbDeviceStatus)) {
+      DEBUG ((DEBUG_ERROR, "Fastboot USB unavailable: no USB_DEVICE_PROTOCOL provider (MUSB UDC/UsbDeviceDxe missing): %r\\n", UsbDeviceStatus));
+    }
+
+    DEBUG ((DEBUG_ERROR, "Fastboot: Couldn't open Fastboot Transport Protocol: %r\\n", Status));
+    return Status;
+  }"""
+if old_transport_error not in text:
+    raise SystemExit("Fastboot transport error pattern not found")
+text = text.replace(old_transport_error, new_transport_error)
+
+old_ready = "  // Talk to the user\n"
+new_ready = """  DEBUG ((DEBUG_INFO, "UEFI Fastboot ready, waiting for winpe.img...\\n"));
+
+  // Talk to the user
+"""
+if old_ready not in text:
+    raise SystemExit("Fastboot ready message insertion point not found")
+text = text.replace(old_ready, new_ready)
+
 path.write_text(text)
+
+inf_path = Path("edk2/EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.inf")
+inf_text = inf_path.read_text()
+old_protocol = "  gAndroidFastbootPlatformProtocolGuid\n"
+new_protocol = old_protocol + "  gUsbDeviceProtocolGuid\n"
+if old_protocol not in inf_text:
+    raise SystemExit("Fastboot USB protocol INF pattern not found")
+inf_path.write_text(inf_text.replace(old_protocol, new_protocol))
 
 old_fv = "  if (mNumDataBytes == 0) {"
 if old_fv not in text:
