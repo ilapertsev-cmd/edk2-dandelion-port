@@ -10,6 +10,33 @@ set -e
 # right after the Redmi logo.  Refuse to package a bad blob.
 python3 tools/verify_dtb.py blobs/dtb
 
+# Android Fastboot normally allocates downloaded files from the heap.  For the
+# 320 MB WinPE RAM disk it must use the fixed, pre-mapped dandelion address.
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("edk2/EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.c")
+text = path.read_text()
+old = "  mDataBuffer = AllocatePool (mNumDataBytes);"
+new = """  EFI_STATUS            Status;
+  EFI_PHYSICAL_ADDRESS  WinPeAddress = 0x6AC50000ULL;
+  Status = gBS->AllocatePages (
+             AllocateAddress,
+             EfiBootServicesData,
+             EFI_SIZE_TO_PAGES (mNumDataBytes),
+             &WinPeAddress
+             );
+  mDataBuffer = !EFI_ERROR (Status) ? (VOID *)(UINTN)WinPeAddress : NULL;"""
+if old not in text:
+    raise SystemExit("Fastboot allocation pattern not found")
+text = text.replace(old, new)
+path.write_text(text)
+
+old_fv = "  if (mNumDataBytes == 0) {"
+if old_fv not in text:
+    raise SystemExit("Fastboot source changed unexpectedly")
+PY
+
 ./build_bootshim.sh
 GCC5_AARCH64_PREFIX=aarch64-linux-gnu- build -j$(nproc) -s -n 0 -a AARCH64 -t GCC5 -p MT6765Pkg/Devices/dandelion.dsc
 cat BootShim/BootShim.bin workspace/Build/MT6765Pkg/DEBUG_GCC5/FV/MT6765PKG_UEFI.fd > workspace/UEFI

@@ -1,0 +1,32 @@
+## @file
+#  Registers the fixed 320 MB WinPE RAM disk address with RamDiskDxe.
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WinPeRamDiskDxe
+  FILE_GUID                      = 3F9E3F2E-8D3D-4A73-8F31-2E6F3B1D4C82
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WinPeRamDiskEntryPoint
+
+[Sources]
+  WinPeRamDiskDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  DebugLib
+
+[Guids]
+  gEfiVirtualDiskGuid
+
+[Protocols]
+  gEfiRamDiskProtocolGuid
+
+[Depex]
+  gEfiRamDiskProtocolGuid

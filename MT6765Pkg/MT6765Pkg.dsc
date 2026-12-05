@@ -105,17 +105,16 @@
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString|L"Alpha"
 
   # We only boot one processor here!
-  gArmPlatformTokenSpaceGuid.PcdCoreCount|1
-  gArmPlatformTokenSpaceGuid.PcdClusterCount|1
+  gArmPlatformTokenSpaceGuid.PcdCoreCount|8
+  gArmPlatformTokenSpaceGuid.PcdClusterCount|2
 
   #
   # ARM General Interrupt Controller
-  # MT6765 has a GICv3: distributor at 0x0C000000, redistributors at 0x0C100000.
-  # The old GICv2 CPU-interface setup made ArmGicDxe poke the wrong registers.
+  # MT6765 has a GICv3: distributor at 0x0C000000, redistributors at 0x0C080000.
   #
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x0C000000
   gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x00000000
-  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x0C100000
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x0C080000
 
   # ARM generic timer PPIs. Linux DTs use the relative numbers 13/14/11/10,
   # EDK2 wants the absolute GIC INTIDs: 16 + 13/14/11/10 = 29/30/27/26.
@@ -127,7 +126,7 @@
   # GUID of the UI app
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x21, 0xaa, 0x2c, 0x46, 0x14, 0x76, 0x03, 0x45, 0x83, 0x6e, 0x8a, 0xb6, 0xf4, 0x66, 0x23, 0x31 }
 
-  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|0
+  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|2
 
   gEfiMdeModulePkgTokenSpaceGuid.PcdResetOnMemoryTypeInformationChange|FALSE
 
@@ -234,6 +233,8 @@
   # Fastboot
   #
   EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.inf
+  MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
+  MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
 
 
   #

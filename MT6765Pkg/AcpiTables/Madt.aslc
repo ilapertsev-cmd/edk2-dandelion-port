@@ -102,26 +102,14 @@
       //       For now we leave CPU2 (A53-0) at the first position.
       //       The cores from a same cluster are kept together. It is not an ACPI requirement but in case the OSPM uses
       //       the ACPI ARM Parking protocol, it might want to wake up the cores in the order of this table.
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT( // A53-0
-          0, 0, GET_MPID(0, 0), EFI_ACPI_5_0_GIC_ENABLED, 23, FixedPcdGet64 (PcdGicInterruptInterfaceBase),
-          0 /* GicVBase */, 0 /*GicHBase */, 25, 0 /* GicRBase */),
-#if 0
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT( // A53-1
-          3, 1, GET_MPID(1, 1),  EFI_ACPI_5_0_GIC_ENABLED, 54, FixedPcdGet64 (PcdGicInterruptInterfaceBase),
-          0x2C06F000, 0x2C04F000, 25, 0 /* GicRBase */),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT( // A53-2
-          4, 2, GET_MPID(1, 2),  EFI_ACPI_5_0_GIC_ENABLED, 58, FixedPcdGet64 (PcdGicInterruptInterfaceBase),
-          0x2C06F000, 0x2C04F000, 25, 0 /* GicRBase */),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT( // A53-3
-          5, 3, GET_MPID(1, 3),  EFI_ACPI_5_0_GIC_ENABLED, 62, FixedPcdGet64 (PcdGicInterruptInterfaceBase),
-          0x2C06F000, 0x2C04F000, 25, 0 /* GicRBase */),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT( // A57-0
-          0, 4, GET_MPID(0, 0),  EFI_ACPI_5_0_GIC_ENABLED, 34, FixedPcdGet64 (PcdGicInterruptInterfaceBase),
-          0x2C06F000, 0x2C04F000, 25, 0 /* GicRBase */),
-      EFI_ACPI_5_1_GICC_STRUCTURE_INIT( // A57-1
-          1, 5, GET_MPID(0, 1),  EFI_ACPI_5_0_GIC_ENABLED, 38, FixedPcdGet64 (PcdGicInterruptInterfaceBase),
-          0x2C06F000, 0x2C04F000, 25, 0 /* GicRBase */),
-#endif
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(0, 0, GET_MPID(0, 0), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(1, 1, GET_MPID(0, 1), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(2, 2, GET_MPID(0, 2), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(3, 3, GET_MPID(0, 3), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(4, 4, GET_MPID(1, 0), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(5, 5, GET_MPID(1, 1), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(6, 6, GET_MPID(1, 2), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
+      EFI_ACPI_5_1_GICC_STRUCTURE_INIT(7, 7, GET_MPID(1, 3), EFI_ACPI_5_0_GIC_ENABLED, 23, 0, 0, 0, 25, FixedPcdGet64 (PcdGicRedistributorsBase)),
     },
     // Format: EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT(GicDistHwId, GicDistBase, GicDistVector, GicVersion)
     EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT(0, FixedPcdGet64 (PcdGicDistributorBase), 0, 3),

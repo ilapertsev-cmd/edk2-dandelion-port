@@ -159,6 +159,8 @@ READ_LOCK_STATUS   = TRUE
   # Fastboot
   #
   INF EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.inf
+  INF MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
+  INF MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
 
   #
   # FAT filesystem + GPT/MBR partitioning
