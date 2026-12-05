@@ -197,9 +197,23 @@ SimpleFbDxeInitialize(
   UINT32 MipiFrameBufferAddr   = FixedPcdGet32(PcdMipiFrameBufferAddress);
   UINT32 MipiFrameBufferWidth  = FixedPcdGet32(PcdMipiFrameBufferWidth);
   UINT32 MipiFrameBufferHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
+  UINT32 LineLength            = FixedPcdGet32(PcdMipiFrameBufferStride);
 
   if (MipiFrameBufferAddr == 0 || MipiFrameBufferWidth == 0 || MipiFrameBufferHeight == 0) {
     DEBUG((EFI_D_ERROR, "SimpleFbDxe: Invalid FrameBuffer parameters\n"));
+    return EFI_DEVICE_ERROR;
+  }
+
+  if (MipiFrameBufferAddr != 0x7EC50000 ||
+      MipiFrameBufferWidth != 720 ||
+      MipiFrameBufferHeight != 1600 ||
+      LineLength != 2944) {
+    DEBUG((EFI_D_ERROR,
+           "SimpleFbDxe: dandelion framebuffer mismatch: base=0x%08X %ux%u stride=%u\n",
+           MipiFrameBufferAddr,
+           MipiFrameBufferWidth,
+           MipiFrameBufferHeight,
+           LineLength));
     return EFI_DEVICE_ERROR;
   }
 
@@ -228,7 +242,6 @@ SimpleFbDxeInitialize(
   mDisplay.Mode->Info->HorizontalResolution = MipiFrameBufferWidth;
   mDisplay.Mode->Info->VerticalResolution   = MipiFrameBufferHeight;
 
-  UINT32 LineLength = FixedPcdGet32(PcdMipiFrameBufferStride);
   UINT64 MinimumLineLength = (UINT64)MipiFrameBufferWidth * FB_BYTES_PER_PIXEL;
 
   if (LineLength == 0 || (UINT64)LineLength < MinimumLineLength) {

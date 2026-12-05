@@ -1,6 +1,7 @@
 #include <PiDxe.h>
 
 #include <Library/ArmLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/HobLib.h>
 #include <Library/SerialPortLib.h>
@@ -303,22 +304,24 @@ void FbConDrawglyph
 	}
 }
 
-/* TODO: Take stride into account */
 void FbConScrollUp(void)
 {
-	unsigned short *dst = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
-	unsigned short *src = dst + (gWidth * FONT_HEIGHT);
-	unsigned count = gWidth * (gHeight - FONT_HEIGHT);
+	UINT32 *Pixels = (UINT32 *)FixedPcdGet32(PcdMipiFrameBufferAddress);
+	UINTN PixelsPerScanLine = gStride / (gBpp / 8);
+	UINTN RowBytes = gWidth * (gBpp / 8);
+	UINTN ScrollRows = gHeight - FONT_HEIGHT;
 
-	while (count--)
-	{
-		*dst++ = *src++;
+	for (UINTN Row = 0; Row < ScrollRows; Row++) {
+		CopyMem(
+			(UINT8 *)Pixels + Row * gStride,
+			(UINT8 *)Pixels + (Row + FONT_HEIGHT) * gStride,
+			RowBytes);
 	}
 
-	count = gWidth * FONT_HEIGHT;
-	while (count--)
-	{
-		*dst++ = m_Color.Background;
+	for (UINTN Row = ScrollRows; Row < gHeight; Row++) {
+		for (UINTN Column = 0; Column < gWidth; Column++) {
+			Pixels[Row * PixelsPerScanLine + Column] = m_Color.Background;
+		}
 	}
 
 	FbConFlush();
