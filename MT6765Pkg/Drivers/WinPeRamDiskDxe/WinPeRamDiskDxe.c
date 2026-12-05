@@ -6,10 +6,10 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/DebugLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Protocol/DevicePath.h>
 #include <Protocol/RamDisk.h>
 
-#define WINPE_RAM_DISK_BASE  0x6AC50000ULL
-#define WINPE_RAM_DISK_SIZE  0x14000000ULL
+#include <Configuration/WinPeRamDisk.h>
 
 EFI_STATUS
 EFIAPI
@@ -21,6 +21,11 @@ WinPeRamDiskEntryPoint (
   EFI_STATUS                Status;
   EFI_RAM_DISK_PROTOCOL     *RamDisk;
   EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
+
+  if (!WinPeIsValidImage ((CONST VOID *)(UINTN)WINPE_RAM_DISK_BASE, WINPE_RAM_DISK_SIZE)) {
+    DEBUG ((DEBUG_INFO, "WinPE RAM disk image is not preloaded; skipping registration.\n"));
+    return EFI_SUCCESS;
+  }
 
   Status = gBS->LocateProtocol (
                   &gEfiRamDiskProtocolGuid,
@@ -54,5 +59,5 @@ WinPeRamDiskEntryPoint (
     FreePool (DevicePath);
   }
 
-  return EFI_SUCCESS;
+  return Status;
 }

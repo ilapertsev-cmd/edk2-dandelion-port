@@ -5,140 +5,190 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$adkRoots = @(
-    "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit",
-    "$env:ProgramFiles\Windows Kits\10\Assessment and Deployment Kit"
+$arm64PeRoots = @(
+    "C:\WinPEADK2004\Assessment and Deployment Kit\Windows Preinstallation Environment\arm64",
+    "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\arm64",
+    "$env:ProgramFiles\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\arm64"
 )
 
-$winpeWim = $null
-$bootAarch64 = $null
-foreach ($adkRoot in $adkRoots) {
-    if (-not (Test-Path $adkRoot)) { continue }
+$arm64Root = $arm64PeRoots | Where-Object {
+    (Test-Path (Join-Path $_ "en-us\winpe.wim")) -and
+    (Test-Path (Join-Path $_ "Media\EFI\Boot\bootaa64.efi")) -and
+    (Test-Path (Join-Path $_ "Media\EFI\Microsoft\Boot\BCD")) -and
+    (Test-Path (Join-Path $_ "Media\Boot\boot.sdi"))
+} | Select-Object -First 1
 
-    $candidateWims = @(
-        "$adkRoot\Windows Preinstallation Environment\amd64\en-us\winpe.wim",
-        "$adkRoot\Windows Preinstallation Environment\arm64\en-us\winpe.wim"
+if (-not $arm64Root) {
+    throw "Windows 10 2004 ARM64 WinPE source files were not found in the installed ADK."
+}
+
+$sourceWim = Join-Path $WorkRoot "sources\boot.wim"
+$minWim = Join-Path $WorkRoot "sources\boot_min.wim"
+$mountDir = Join-Path $WorkRoot "mount"
+$vhd = Join-Path $WorkRoot "winpe320.vhd"
+$diskpartScript = Join-Path $WorkRoot "winpe-diskpart.txt"
+$detachScript = Join-Path $WorkRoot "winpe-detach.txt"
+$imageSize = 320MB
+$driveLetter = $null
+
+function Invoke-Dism {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+
+    & dism.exe /English @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "DISM failed with exit code $LASTEXITCODE."
+    }
+}
+
+function Invoke-BcdEdit {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+
+    & bcdedit.exe @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "BCDEdit failed with exit code $LASTEXITCODE."
+    }
+}
+
+New-Item -ItemType Directory -Force (Join-Path $WorkRoot "sources"),$mountDir | Out-Null
+Copy-Item (Join-Path $arm64Root "en-us\winpe.wim") $sourceWim -Force
+
+Invoke-Dism /Mount-Image "/ImageFile:$sourceWim" /Index:1 "/MountDir:$mountDir"
+try {
+    $startNet = Join-Path $mountDir "Windows\System32\startnet.cmd"
+    Set-Content -Path $startNet -Encoding ASCII -Value @(
+        "@echo off"
+        "wpeinit"
+        "start cmd.exe"
+        "start taskmgr.exe"
     )
-    foreach ($candidate in $candidateWims) {
-        if (Test-Path $candidate) { $winpeWim = $candidate; break }
+    $startNetContent = Get-Content -Path $startNet -Raw
+    foreach ($requiredLine in @("wpeinit", "start cmd.exe", "start taskmgr.exe")) {
+        if ($startNetContent -notmatch [regex]::Escape($requiredLine)) {
+            throw "startnet.cmd is missing required command: $requiredLine"
+        }
     }
 
-    $candidateBoot = "$adkRoot\Windows Preinstallation Environment\arm64\en-us\bootaa64.efi"
-    if (Test-Path $candidateBoot) { $bootAarch64 = $candidateBoot }
-    if ($winpeWim -and $bootAarch64) { break }
+    if (-not (Test-Path (Join-Path $mountDir "Windows\System32\taskmgr.exe"))) {
+        throw "The selected Windows 10 ARM64 WinPE image does not contain taskmgr.exe."
+    }
+}
+finally {
+    Invoke-Dism /Unmount-Image "/MountDir:$mountDir" /Commit
 }
 
-if (-not $winpeWim) {
-    throw "WinPE WIM not found. Install a supported Windows 10 ADK 21H2/22H2 WinPE add-on."
-}
-if (-not $bootAarch64) {
-    throw "bootaa64.efi not found. Install the ARM64 Windows 10 WinPE add-on."
-}
-
-$winpeWimInfo = dism.exe /English /Get-WimInfo /WimFile:"$winpeWim"
-if (($winpeWimInfo -join "`n") -match "(24H2|23H2|25H2|26100|26200)") {
-    throw "Windows 11/24H2-or-newer WinPE detected. This build requires Windows 10 1809/1909/2004/21H2."
-}
-
-New-Item -ItemType Directory -Force $WorkRoot | Out-Null
-$mountDir = Join-Path $WorkRoot "mount"
-$sourcesDir = Join-Path $WorkRoot "sources"
-$mediaDir = Join-Path $WorkRoot "media"
-New-Item -ItemType Directory -Force $mountDir,$sourcesDir,$mediaDir | Out-Null
-
-$sourceWim = Join-Path $sourcesDir "boot.wim"
-$minWim = Join-Path $sourcesDir "boot_min.wim"
-Copy-Item $winpeWim $sourceWim -Force
-
-dism.exe /English /Mount-Image /ImageFile:"$sourceWim" /Index:1 /MountDir:"$mountDir" /ReadOnly:N
-if ($LASTEXITCODE -ne 0) { throw "Failed to mount WinPE WIM" }
-
-$startNet = Join-Path $mountDir "Windows\System32\startnet.cmd"
-Set-Content -Path $startNet -Encoding ASCII -Value @(
-    "@echo off"
-    "wpeinit"
-    "start cmd.exe"
-    "start taskmgr.exe"
-) 
-
-dism.exe /English /Unmount-Image /MountDir:"$mountDir" /Commit
-if ($LASTEXITCODE -ne 0) { throw "Failed to commit WinPE WIM" }
-
-dism.exe /English /Export-Image /SourceImageFile:"$sourceWim" /SourceIndex:1 /DestinationImageFile:"$minWim" /Compress:max
-if ($LASTEXITCODE -ne 0) { throw "Failed to export compressed WinPE WIM" }
-
+Remove-Item $minWim -Force -ErrorAction SilentlyContinue
+Invoke-Dism /Export-Image "/SourceImageFile:$sourceWim" /SourceIndex:1 "/DestinationImageFile:$minWim" /Compress:max
 $wimSize = (Get-Item $minWim).Length
 if ($wimSize -gt 280MB) {
-    throw "Compressed boot.wim is $wimSize bytes; expected 220-280 MB."
+    throw "Compressed boot.wim is $wimSize bytes; expected no more than 280 MiB."
 }
 
-$vhd = Join-Path $WorkRoot "winpe320.vhd"
+$usedLetters = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() })
+$driveLetter = @(90..68 | ForEach-Object { [string][char]$_ } | Where-Object { $_ -notin $usedLetters })[0]
+if (-not $driveLetter) {
+    throw "No unused drive letter is available for the temporary FAT32 image."
+}
+
 Remove-Item $vhd -Force -ErrorAction SilentlyContinue
-$diskpartScript = Join-Path $WorkRoot "winpe-diskpart.txt"
 @"
 create vdisk file="$vhd" maximum=320 type=fixed
 select vdisk file="$vhd"
 attach vdisk
 create partition primary
-format fs=fat32 quick
-assign
+format fs=fat32 quick label=WINPE
+assign letter=$driveLetter
 "@ | Set-Content -Encoding ASCII $diskpartScript
+
 $diskpartOutput = & diskpart.exe /s $diskpartScript
 $diskpartOutput | ForEach-Object { Write-Host $_ }
+if ($LASTEXITCODE -ne 0 -or ($diskpartOutput -join "`n") -match "Virtual Disk Service error|DiskPart has encountered an error") {
+    throw "Failed to create and format the temporary FAT32 VHD."
+}
 
-$volume = Get-PSDrive -PSProvider FileSystem | Where-Object {
-    $_.Free -ge 300MB -and (Test-Path (Join-Path $_.Root "EFI")) -eq $false
-} | Select-Object -Last 1
-if (-not $volume) { throw "Could not find attached WinPE VHD drive" }
-$driveRoot = $volume.Root
+try {
+    $driveRoot = "${driveLetter}:\"
+    $efiBootDir = Join-Path $driveRoot "EFI\Boot"
+    $efiMicrosoftBootDir = Join-Path $driveRoot "EFI\Microsoft\Boot"
+    $bootDir = Join-Path $driveRoot "boot"
+    $sourcesDir = Join-Path $driveRoot "sources"
+    New-Item -ItemType Directory -Force $efiBootDir,$efiMicrosoftBootDir,$bootDir,$sourcesDir | Out-Null
 
-New-Item -ItemType Directory -Force (Join-Path $driveRoot "EFI\Boot"),(Join-Path $driveRoot "EFI\Microsoft\Boot"),(Join-Path $driveRoot "sources") | Out-Null
-Copy-Item $bootAarch64 (Join-Path $driveRoot "EFI\Boot\bootaa64.efi") -Force
-Copy-Item $minWim (Join-Path $driveRoot "sources\boot.wim") -Force
+    Copy-Item (Join-Path $arm64Root "Media\EFI\Boot\bootaa64.efi") (Join-Path $efiBootDir "bootaa64.efi") -Force
+    Copy-Item (Join-Path $arm64Root "Media\Boot\boot.sdi") (Join-Path $bootDir "boot.sdi") -Force
+    Copy-Item $minWim (Join-Path $sourcesDir "boot.wim") -Force
 
-$bcd = Join-Path $driveRoot "EFI\Microsoft\Boot\BCD"
-bcdedit.exe /createstore $bcd
-bcdedit.exe /store $bcd /create {bootmgr} /d "WinPE ARM64"
-bcdedit.exe /store $bcd /set {bootmgr} displayorder "{default}"
-bcdedit.exe /store $bcd /set {bootmgr} timeout 2
+    $bcd = Join-Path $efiMicrosoftBootDir "BCD"
+    Remove-Item $bcd -Force -ErrorAction SilentlyContinue
+    Invoke-BcdEdit /createstore $bcd
+    Invoke-BcdEdit /store $bcd /create "{bootmgr}" /d "Windows Boot Manager"
 
-$ramOptions = (bcdedit.exe /store $bcd /create "{ramdiskoptions}" /d "Ramdisk options").Split()[2]
-bcdedit.exe /store $bcd /set $ramOptions ramdisksdidevice boot
-bcdedit.exe /store $bcd /set $ramOptions ramdisksdipath "\boot\boot.sdi"
+    $ramdiskOptions = "{ramdiskoptions}"
+    Invoke-BcdEdit /store $bcd /create $ramdiskOptions /d "Ramdisk options"
+    Invoke-BcdEdit /store $bcd /set $ramdiskOptions ramdisksdidevice boot
+    Invoke-BcdEdit /store $bcd /set $ramdiskOptions ramdisksdipath "\boot\boot.sdi"
 
-$default = (bcdedit.exe /store $bcd /create /d "WinPE ARM64" /application osloader).Split()[2]
-bcdedit.exe /store $bcd /set $default device "ramdisk=[boot]\sources\boot.wim,{$ramOptions}"
-bcdedit.exe /store $bcd /set $default osdevice "ramdisk=[boot]\sources\boot.wim,{$ramOptions}"
-bcdedit.exe /store $bcd /set $default path "\Windows\System32\boot\winload.efi"
-bcdedit.exe /store $bcd /set $default systemroot "\Windows"
-bcdedit.exe /store $bcd /set $default winpe yes
-bcdedit.exe /store $bcd /set $default nointegritychecks yes
-bcdedit.exe /store $bcd /set $default testsigning yes
-bcdedit.exe /store $bcd /set $default nx OptIn
-bcdedit.exe /store $bcd /set {bootmgr} default $default
+    $loaderId = "{$([Guid]::NewGuid().ToString())}"
+    Invoke-BcdEdit /store $bcd /create $loaderId /d "Windows 10 PE ARM64" /application osloader
+    Invoke-BcdEdit /store $bcd /set $loaderId device "ramdisk=[boot]\sources\boot.wim,$ramdiskOptions"
+    Invoke-BcdEdit /store $bcd /set $loaderId osdevice "ramdisk=[boot]\sources\boot.wim,$ramdiskOptions"
+    Invoke-BcdEdit /store $bcd /set $loaderId path "\Windows\System32\Boot\winload.efi"
+    Invoke-BcdEdit /store $bcd /set $loaderId systemroot "\Windows"
+    Invoke-BcdEdit /store $bcd /set $loaderId winpe yes
+    Invoke-BcdEdit /store $bcd /set $loaderId nointegritychecks yes
+    Invoke-BcdEdit /store $bcd /set $loaderId testsigning yes
+    Invoke-BcdEdit /store $bcd /set $loaderId nx OptIn
+    Invoke-BcdEdit /store $bcd /set "{bootmgr}" default $loaderId
+    Invoke-BcdEdit /store $bcd /set "{bootmgr}" displayorder $loaderId
+    Invoke-BcdEdit /store $bcd /set "{bootmgr}" timeout 2
 
-@"
+    $bcdText = & bcdedit.exe /store $bcd /enum all /v
+    if ($LASTEXITCODE -ne 0) { throw "Could not verify the generated BCD store." }
+    $bcdOutput = $bcdText -join "`n"
+    foreach ($requiredText in @(
+        "ramdisk=[boot]\sources\boot.wim",
+        "nointegritychecks",
+        "testsigning"
+    )) {
+        if ($bcdOutput -notmatch [regex]::Escape($requiredText)) {
+            throw "Generated BCD store does not contain required setting: $requiredText"
+        }
+    }
+}
+finally {
+    @"
 select vdisk file="$vhd"
 detach vdisk
-"@ | Set-Content -Encoding ASCII (Join-Path $WorkRoot "winpe-detach.txt")
-& diskpart.exe /s (Join-Path $WorkRoot "winpe-detach.txt") | Out-Host
+"@ | Set-Content -Encoding ASCII $detachScript
+    & diskpart.exe /s $detachScript | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to detach the temporary FAT32 VHD."
+    }
+}
 
 New-Item -ItemType Directory -Force (Split-Path $OutputImage) | Out-Null
-$bytes = [long](320MB)
-$in = [System.IO.File]::OpenRead($vhd)
-$out = [System.IO.File]::Create($OutputImage)
-$buffer = New-Object byte[] 4MB
-$remaining = $bytes
-while ($remaining -gt 0) {
-    $toRead = [Math]::Min($buffer.Length, $remaining)
-    $read = $in.Read($buffer, 0, $toRead)
-    if ($read -le 0) { break }
-    $out.Write($buffer, 0, $read)
-    $remaining -= $read
+$inputStream = [System.IO.File]::OpenRead($vhd)
+$outputStream = [System.IO.File]::Create($OutputImage)
+try {
+    $buffer = New-Object byte[] (4MB)
+    $remaining = [long]$imageSize
+    while ($remaining -gt 0) {
+        $toRead = [int][Math]::Min($buffer.Length, $remaining)
+        $read = $inputStream.Read($buffer, 0, $toRead)
+        if ($read -le 0) { throw "Unexpected end of VHD while creating raw image." }
+        $outputStream.Write($buffer, 0, $read)
+        $remaining -= $read
+    }
 }
-$in.Dispose()
-$out.Dispose()
+finally {
+    $inputStream.Dispose()
+    $outputStream.Dispose()
+}
 
-$imageSize = (Get-Item $OutputImage).Length
-Write-Host "WINPE_IMAGE=$OutputImage"
-Write-Host "WINPE_IMAGE_SIZE=$imageSize"
+$result = Get-Item $OutputImage
+if ($result.Length -ne $imageSize) {
+    throw "Raw image has unexpected size $($result.Length); expected $imageSize bytes."
+}
+
+Write-Host "WINPE_IMAGE=$($result.FullName)"
+Write-Host "WINPE_IMAGE_SIZE=$($result.Length)"
+Write-Host "WINPE_WIM_SIZE=$wimSize"

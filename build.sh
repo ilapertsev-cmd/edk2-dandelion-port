@@ -17,9 +17,39 @@ from pathlib import Path
 
 path = Path("edk2/EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.c")
 text = path.read_text()
+old_free = """  // Replace any previously downloaded data
+  if (mDataBuffer != NULL) {
+    FreePool (mDataBuffer);
+    mDataBuffer = NULL;
+  }
+"""
+new_free = """  // The downloaded image occupies the fixed WinPE RAM disk until reboot.
+  if (mDataBuffer != NULL) {
+    SEND_LITERAL ("FAILRAM disk buffer is already in use");
+    return;
+  }
+"""
+if old_free not in text:
+    raise SystemExit("Fastboot download cleanup pattern not found")
+text = text.replace(old_free, new_free)
+
+old_locals = """  CHAR8   Response[13];
+  CHAR16  OutputString[FASTBOOT_STRING_MAX_LENGTH];"""
+new_locals = """  CHAR8                 Response[13];
+  CHAR16                OutputString[FASTBOOT_STRING_MAX_LENGTH];
+  EFI_STATUS            Status;
+  EFI_PHYSICAL_ADDRESS  WinPeAddress;"""
+if old_locals not in text:
+    raise SystemExit("Fastboot download local variables pattern not found")
+text = text.replace(old_locals, new_locals)
+
 old = "  mDataBuffer = AllocatePool (mNumDataBytes);"
-new = """  EFI_STATUS            Status;
-  EFI_PHYSICAL_ADDRESS  WinPeAddress = 0x6AC50000ULL;
+new = """  if (mNumDataBytes > 0x14000000ULL) {
+    SEND_LITERAL ("FAILImage exceeds reserved WinPE RAM disk");
+    return;
+  }
+
+  WinPeAddress = 0x6AC50000ULL;
   Status = gBS->AllocatePages (
              AllocateAddress,
              EfiBootServicesData,

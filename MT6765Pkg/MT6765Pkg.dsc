@@ -235,6 +235,7 @@
   EmbeddedPkg/Application/AndroidFastboot/AndroidFastbootApp.inf
   MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
   MT6765Pkg/Drivers/WinPeRamDiskDxe/WinPeRamDiskDxe.inf
+  MT6765Pkg/Drivers/WinPeFastbootDxe/WinPeFastbootDxe.inf
 
 
   #

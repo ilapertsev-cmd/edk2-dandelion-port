@@ -344,9 +344,10 @@ AddInput (
 STATIC
 INTN
 PlatformRegisterBootOption (
-  EFI_DEVICE_PATH_PROTOCOL *DevicePath,
-  CHAR16                   *Description,
-  UINT32                   Attributes
+  EFI_DEVICE_PATH_PROTOCOL  *DevicePath,
+  CHAR16                    *Description,
+  UINT32                    Attributes,
+  UINTN                     Position
   )
 {
   EFI_STATUS                        Status;
@@ -376,7 +377,7 @@ PlatformRegisterBootOption (
                   );
 
   if (OptionIndex == -1) {
-    Status = EfiBootManagerAddLoadOptionVariable (&NewOption, MAX_UINTN);
+    Status = EfiBootManagerAddLoadOptionVariable (&NewOption, Position);
     ASSERT_EFI_ERROR (Status);
     OptionIndex = BootOptionCount;
   }
@@ -390,9 +391,10 @@ PlatformRegisterBootOption (
 STATIC
 INTN
 PlatformRegisterFvBootOption (
-  CONST EFI_GUID                   *FileGuid,
-  CHAR16                           *Description,
-  UINT32                           Attributes
+  CONST EFI_GUID            *FileGuid,
+  CHAR16                    *Description,
+  UINT32                    Attributes,
+  UINTN                     Position
   )
 {
   EFI_STATUS                        Status;
@@ -419,7 +421,8 @@ PlatformRegisterFvBootOption (
 
   OptionIndex = PlatformRegisterBootOption (DevicePath,
                                             Description,
-                                            Attributes);
+                                            Attributes,
+                                            Position);
   FreePool (DevicePath);
 
   return OptionIndex;
@@ -433,12 +436,22 @@ PlatformRegisterOptionsAndKeys (
   )
 {
   INTN ShellOption;
+  STATIC CONST EFI_GUID AndroidFastbootAppFileGuid =
+    { 0x9588502a, 0x5370, 0x11e3, { 0x86, 0x31, 0xd7, 0xc5, 0x95, 0x13, 0x64, 0xc8 } };
 
-  ShellOption = PlatformRegisterFvBootOption(
-      &gUefiShellFileGuid, 
-      L"UEFI Shell",
-      LOAD_OPTION_ACTIVE
-  );
+  PlatformRegisterFvBootOption (
+    &AndroidFastbootAppFileGuid,
+    L"Android Fastboot",
+    LOAD_OPTION_ACTIVE,
+    0
+    );
+
+  ShellOption = PlatformRegisterFvBootOption (
+                 &gUefiShellFileGuid,
+                 L"UEFI Shell",
+                 LOAD_OPTION_ACTIVE,
+                 MAX_UINTN
+                 );
 }
 
 STATIC

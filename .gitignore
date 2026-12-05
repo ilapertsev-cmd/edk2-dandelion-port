@@ -1,4 +1,5 @@
 boot-uefi.img
+/output/winpe.img
 edk2
 edk2-platforms
 BootShim/BootShim.bin
