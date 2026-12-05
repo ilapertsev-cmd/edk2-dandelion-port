@@ -1,9 +1,9 @@
 # Status
 
-The dandelion build enables SimpleFbDxe/GOP for the 720x1600 LK framebuffer
-(base `0x7EC50000`, stride 2944 bytes / 736 pixels) and clears it before the
-TianoCore logo is drawn. Debug output is limited to errors. This GOP path has
-not yet been verified on the phone.
+The dandelion build uses the 720x1600 LK framebuffer at `0x7EC50000`. Its
+visible width is 720 pixels and its scanline pitch is 736 pixels (2944 bytes);
+the bundled DTB does not encode this pitch. The framebuffer is cleared to black
+and flushed before diagnostics are drawn in white at the upper left.
 
 UEFI Fastboot and its WinPE-specific provider have been removed. The platform
 now includes a polling, read-only MSDC0 host for eMMC and the standard EDK2
@@ -15,6 +15,11 @@ WinPeRamDiskDxe finds the GPT partition named `cache`, requires its size to be
 validates its FAT32/MBR layout, registers it as a RAM disk, and sets `BootNext`
 to `\EFI\Boot\bootaa64.efi`. The controller and this boot flow still require
 validation on the Redmi 9A hardware.
+
+Boot diagnostics report MSDC0 detection, MmcDxe's eMMC initialization status,
+the cache partition size, image read completion, FAT32/MBR validation, and
+BootNext setup. Initialization or loading errors are shown with their status
+and pause for five seconds before returning control.
 
 UART works too, but for it, you must first disable FrameBufferSerialLib in MT6765Pkg.dsc
 

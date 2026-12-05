@@ -21,13 +21,14 @@
 [LibraryClasses]
   BaseLib
   BaseMemoryLib
+  DebugLib
   DevicePathLib
   MemoryAllocationLib
+  SerialPortLib
   UefiBootManagerLib
   UefiBootServicesTableLib
   UefiRuntimeServicesTableLib
   UefiDriverEntryPoint
-  DebugLib
 
 [Guids]
   gEfiGlobalVariableGuid
@@ -40,4 +41,4 @@
   gEfiSimpleFileSystemProtocolGuid
 
 [Depex]
-  gEfiRamDiskProtocolGuid AND gEfiBlockIoProtocolGuid AND gEfiPartitionInfoProtocolGuid
+  gEfiRamDiskProtocolGuid

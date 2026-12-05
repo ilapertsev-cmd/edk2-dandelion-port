@@ -6,6 +6,7 @@
 #include <Library/BaseLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/SerialPortLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
@@ -18,6 +19,31 @@
 #include <Protocol/SimpleFileSystem.h>
 
 #include <Configuration/WinPeRamDisk.h>
+
+#define WINPE_ERROR_STALL_US  5000000U
+
+STATIC
+VOID
+WinPeWriteDiagnostic (
+  IN CONST CHAR8  *Message
+  )
+{
+  SerialPortInitialize ();
+  SerialPortWrite ((UINT8 *)(UINTN)Message, AsciiStrLen (Message));
+}
+
+STATIC
+EFI_STATUS
+WinPeReportFailure (
+  IN EFI_STATUS   Status,
+  IN CONST CHAR8  *Stage
+  )
+{
+  WinPeWriteDiagnostic ("WinPE: ERROR; details follow\n");
+  DEBUG ((DEBUG_ERROR, "WinPE: %a failed: %r\n", Stage, Status));
+  gBS->Stall (WINPE_ERROR_STALL_US);
+  return Status;
+}
 
 STATIC
 EFI_STATUS
@@ -35,6 +61,7 @@ WinPeReadCacheImage (
   EFI_HANDLE                    CacheHandle;
   UINT64                        ExpectedBlockCount;
 
+  WinPeWriteDiagnostic ("WinPE: locating MMC/GPT cache partition\n");
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
                   &gEfiPartitionInfoProtocolGuid,
@@ -43,9 +70,14 @@ WinPeReadCacheImage (
                   &Handles
                   );
   if (EFI_ERROR (Status)) {
+    if (Status == EFI_NOT_FOUND) {
+      WinPeWriteDiagnostic ("WinPE: MmcDxe/PartitionDxe published no GPT partitions\n");
+    }
+
     return Status;
   }
 
+  WinPeWriteDiagnostic ("WinPE: partition handles available\n");
   ExpectedBlockCount = WINPE_CACHE_PARTITION_SIZE / WINPE_CACHE_BLOCK_SIZE;
   CacheMatches       = 0;
   CacheHandle        = NULL;
@@ -80,6 +112,7 @@ WinPeReadCacheImage (
   }
 
   if (!EFI_ERROR (Status) && (CacheMatches == 0)) {
+    WinPeWriteDiagnostic ("WinPE: GPT cache partition not found\n");
     Status = EFI_NOT_FOUND;
   }
 
@@ -115,11 +148,13 @@ WinPeReadCacheImage (
     }
 
     if (!EFI_ERROR (Status)) {
+      WinPeWriteDiagnostic ("WinPE: GPT cache is 432 MiB; size check passed\n");
       SetMem (
         (VOID *)(UINTN)WINPE_RAM_DISK_BASE,
         (UINTN)WINPE_RAM_DISK_SIZE,
         0
         );
+      WinPeWriteDiagnostic ("WinPE: reading 320 MiB to 0x6AC50000\n");
       Status = BlockIo->ReadBlocks (
                           BlockIo,
                           BlockIo->Media->MediaId,
@@ -129,6 +164,8 @@ WinPeReadCacheImage (
                           );
       if (EFI_ERROR (Status)) {
         DEBUG ((DEBUG_ERROR, "Reading WinPE image from cache failed: %r\n", Status));
+      } else {
+        WinPeWriteDiagnostic ("WinPE: cache read completed\n");
       }
     }
   }
@@ -322,30 +359,32 @@ WinPeRamDiskEntryPoint (
   (VOID)ImageHandle;
   (VOID)SystemTable;
 
+  WinPeWriteDiagnostic ("WinPE: RAM-disk loader started\n");
   Status = WinPeRemoveStaleBootOptions ();
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "Removing stale WinPE boot option failed: %r\n", Status));
-    return Status;
+    return WinPeReportFailure (Status, "stale boot-option cleanup");
   }
 
+  WinPeWriteDiagnostic ("WinPE: connecting MMC and partition drivers\n");
+  EfiBootManagerConnectAll ();
   Status = WinPeReadCacheImage ();
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "Locating or reading the WinPE cache partition failed: %r\n", Status));
-    return Status;
+    return WinPeReportFailure (Status, "cache partition read");
   }
 
   if (!WinPeIsValidImage ((CONST VOID *)(UINTN)WINPE_RAM_DISK_BASE, (UINTN)WINPE_RAM_DISK_SIZE)) {
-    DEBUG ((DEBUG_ERROR, "The image in cache is not a valid WinPE FAT32/MBR image\n"));
-    return EFI_COMPROMISED_DATA;
+    WinPeWriteDiagnostic ("WinPE: MBR/FAT32 signature is invalid\n");
+    return WinPeReportFailure (EFI_COMPROMISED_DATA, "FAT32 image validation");
   }
 
+  WinPeWriteDiagnostic ("WinPE: MBR/FAT32 signature is valid\n");
   Status = gBS->LocateProtocol (
                   &gEfiRamDiskProtocolGuid,
                   NULL,
                   (VOID **)&RamDisk
                   );
   if (EFI_ERROR (Status)) {
-    return Status;
+    return WinPeReportFailure (Status, "RamDiskDxe protocol lookup");
   }
 
   DevicePath = NULL;
@@ -362,9 +401,10 @@ WinPeRamDiskEntryPoint (
 
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "WinPE RAM disk registration failed: %r\n", Status));
-    return Status;
+    return WinPeReportFailure (Status, "RAM-disk registration");
   }
 
+  WinPeWriteDiagnostic ("WinPE: RAM disk registered; creating boot option\n");
   Status = WinPeAddBootOption (DevicePath);
   if (EFI_ERROR (Status)) {
     EFI_STATUS  UnregisterStatus;
@@ -375,8 +415,11 @@ WinPeRamDiskEntryPoint (
     }
 
     DEBUG ((DEBUG_ERROR, "WinPE boot option setup failed: %r\n", Status));
+    FreePool (DevicePath);
+    return WinPeReportFailure (Status, "boot option setup");
   }
 
+  WinPeWriteDiagnostic ("WinPE: BootNext configured\n");
   FreePool (DevicePath);
   return Status;
 }

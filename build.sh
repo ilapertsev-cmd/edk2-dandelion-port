@@ -10,6 +10,11 @@ set -e
 # right after the Redmi logo.  Refuse to package a bad blob.
 python3 tools/verify_dtb.py blobs/dtb
 
+# Upstream MmcDxe ignores InitializeMmcDevice()'s return value. Instrument the
+# checked-out source so the framebuffer shows the actual status and pauses on
+# failure. The script is idempotent for local rebuilds.
+python3 tools/apply_mmc_diagnostics.py
+
 ./build_bootshim.sh
 GCC5_AARCH64_PREFIX=aarch64-linux-gnu- build -j$(nproc) -s -n 0 -a AARCH64 -t GCC5 -p MT6765Pkg/Devices/dandelion.dsc
 cat BootShim/BootShim.bin workspace/Build/MT6765Pkg/DEBUG_GCC5/FV/MT6765PKG_UEFI.fd > workspace/UEFI

@@ -44,6 +44,17 @@ void FbConScrollUp(void);
 void FbConFlush(void);
 void ResetFb(void);
 
+STATIC
+VOID
+FbConClearScreenInternal (
+  VOID
+  )
+{
+	FbConReset();
+	ResetFb();
+	FbConFlush();
+}
+
 RETURN_STATUS
 EFIAPI
 SerialPortInitialize
@@ -60,8 +71,7 @@ SerialPortInitialize
 	InterruptState = ArmGetInterruptState();
 	ArmDisableInterrupts();
 
-	// Reset text state without clearing the framebuffer on every DXE module.
-	FbConReset();
+	FbConClearScreenInternal();
 
 	// Set flag
 	m_Initialized = TRUE;
@@ -70,14 +80,34 @@ SerialPortInitialize
 	return RETURN_SUCCESS;
 }
 
+VOID
+EFIAPI
+FrameBufferSerialPortClearScreen (
+  VOID
+  )
+{
+	UINTN InterruptState;
+
+	if (!m_Initialized)
+	{
+		SerialPortInitialize();
+		return;
+	}
+
+	InterruptState = ArmGetInterruptState();
+	ArmDisableInterrupts();
+	FbConClearScreenInternal();
+	if (InterruptState) ArmEnableInterrupts();
+}
+
 void ResetFb(void)
 {
-	// Clear current screen.
-	char* Pixels = (void*)FixedPcdGet32(PcdMipiFrameBufferAddress);
-
-	// Set to black color, including the LK pitch padding.
-	for (UINTN i = 0; i < gStride * gHeight; i++)
-		Pixels[i] = 0;
+	// Clear the visible screen and the LK scanline padding.
+	SetMem(
+		(VOID *)(UINTN)FixedPcdGet32(PcdMipiFrameBufferAddress),
+		gStride * gHeight,
+		0
+	);
 }
 
 void FbConReset(void)

@@ -1,5 +1,7 @@
-#ifndef _FRAMEBUFFER_SERIALPORT_LIB_H_
-#define _FRAMEBUFFER_SERIALPORT_LIB_H_
+#ifndef MT6765_FRAMEBUFFER_SERIAL_PORT_LIB_H
+#define MT6765_FRAMEBUFFER_SERIAL_PORT_LIB_H
+
+#include <Uefi.h>
 
 typedef struct _FBCON_POSITION {
     INTN x;
@@ -29,6 +31,12 @@ enum FbConMsgType {
 };
 
 void ResetFb(void);
+
+VOID
+EFIAPI
+FrameBufferSerialPortClearScreen (
+  VOID
+  );
 
 UINTN
 EFIAPI

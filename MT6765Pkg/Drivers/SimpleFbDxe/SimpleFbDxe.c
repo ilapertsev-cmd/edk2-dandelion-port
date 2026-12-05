@@ -19,6 +19,7 @@
 
 #define FB_BITS_PER_PIXEL (32)
 #define FB_BYTES_PER_PIXEL (FB_BITS_PER_PIXEL / 8)
+#define FB_PIXELS_PER_SCANLINE  (736U)
 
 // MT6765 DISP_OVL0 layer-0 pitch reg; BIT28 enables const blend so panel pipeline ignores framebuffers byt3 as a pixel alphachan
 #define MT6765_DISP_OVL0_PITCH0  (0x1400B000U + 0x44U)
@@ -207,7 +208,7 @@ SimpleFbDxeInitialize(
   if (MipiFrameBufferAddr != 0x7EC50000 ||
       MipiFrameBufferWidth != 720 ||
       MipiFrameBufferHeight != 1600 ||
-      LineLength != 2944) {
+      LineLength != (FB_PIXELS_PER_SCANLINE * FB_BYTES_PER_PIXEL)) {
     DEBUG((EFI_D_ERROR,
            "SimpleFbDxe: dandelion framebuffer mismatch: base=0x%08X %ux%u stride=%u\n",
            MipiFrameBufferAddr,
@@ -267,6 +268,7 @@ SimpleFbDxeInitialize(
   mDisplay.Mode->FrameBufferSize = FrameBufferSize;
 
   DisplayDisablePixelAlpha ();
+  // Clear the full LK pitch, including the 16 padding pixels per scanline.
   ZeroMem (
     (VOID *)(UINTN)mDisplay.Mode->FrameBufferBase,
     mDisplay.Mode->FrameBufferSize

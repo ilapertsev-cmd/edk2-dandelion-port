@@ -4,11 +4,14 @@
 
 #include <Uefi.h>
 
+#include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/FrameBufferSerialPortLib.h>
+#include <Library/SerialPortLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
@@ -79,6 +82,7 @@
 #define MSDC_COMMAND_TIMEOUT_US    200000U
 #define MSDC_BUSY_TIMEOUT_US       3000000U
 #define MSDC_DATA_TIMEOUT_US       60000000U
+#define MSDC_ERROR_STALL_US        5000000U
 
 STATIC EFI_MMC_HOST_PROTOCOL  mMmcHost;
 STATIC EFI_HANDLE             mMmcHostHandle;
@@ -87,6 +91,16 @@ STATIC BOOLEAN                mResponseValid;
 STATIC BOOLEAN                mPendingRead;
 STATIC UINT32                 mPendingOpcode;
 STATIC UINT32                 mPendingArgument;
+
+STATIC
+VOID
+MsdcWriteDiagnostic (
+  IN CONST CHAR8  *Message
+  )
+{
+  SerialPortInitialize ();
+  SerialPortWrite ((UINT8 *)(UINTN)Message, AsciiStrLen (Message));
+}
 
 STATIC
 UINT32
@@ -467,10 +481,31 @@ MsdcNotifyState (
   IN MMC_STATE              State
   )
 {
-  (VOID)State;
-
   if (This != &mMmcHost) {
     return EFI_INVALID_PARAMETER;
+  }
+
+  switch (State) {
+    case MmcHwInitializationState:
+      MsdcWriteDiagnostic ("MmcDxe: host initialization started\n");
+      break;
+    case MmcIdleState:
+      MsdcWriteDiagnostic ("MmcDxe: eMMC entered idle state\n");
+      break;
+    case MmcReadyState:
+      MsdcWriteDiagnostic ("MmcDxe: eMMC entered ready state\n");
+      break;
+    case MmcIdentificationState:
+      MsdcWriteDiagnostic ("MmcDxe: eMMC identification complete\n");
+      break;
+    case MmcStandByState:
+      MsdcWriteDiagnostic ("MmcDxe: eMMC entered standby state\n");
+      break;
+    case MmcTransferState:
+      MsdcWriteDiagnostic ("MmcDxe: eMMC entered transfer state\n");
+      break;
+    default:
+      break;
   }
 
   return EFI_SUCCESS;
@@ -651,12 +686,17 @@ Msdc0ReadOnlyEntryPoint (
   (VOID)ImageHandle;
   (VOID)SystemTable;
 
+  FrameBufferSerialPortClearScreen ();
+  MsdcWriteDiagnostic ("MSDC0: probing controller at 0x11230000\n");
   Config = MsdcRead (MSDC_CFG);
   if ((Config == 0xFFFFFFFFU) || ((Config & MSDC_CFG_MODE) == 0)) {
+    MsdcWriteDiagnostic ("MSDC0: controller probe failed\n");
     DEBUG ((DEBUG_ERROR, "MSDC0: controller is not initialized by LK\n"));
+    gBS->Stall (MSDC_ERROR_STALL_US);
     return EFI_NOT_READY;
   }
 
+  MsdcWriteDiagnostic ("MSDC0: controller is responding; installing read-only host\n");
   ZeroMem (&mMmcHost, sizeof (mMmcHost));
   mMmcHost.Revision         = MMC_HOST_PROTOCOL_REVISION;
   mMmcHost.IsCardPresent    = MsdcIsCardPresent;
@@ -679,9 +719,10 @@ Msdc0ReadOnlyEntryPoint (
                   );
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "MSDC0: MMC host protocol install failed: %r\n", Status));
+    gBS->Stall (MSDC_ERROR_STALL_US);
     return Status;
   }
 
-  DEBUG ((DEBUG_INFO, "MSDC0: read-only host ready at 0x%08x\n", MSDC0_BASE));
+  MsdcWriteDiagnostic ("MSDC0: read-only host protocol installed\n");
   return EFI_SUCCESS;
 }
