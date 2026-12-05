@@ -2,7 +2,7 @@
 #define MT6765_WINPE_RAMDISK_H
 
 #include <Uefi.h>
-#include <Library\BaseMemoryLib.h>
+#include <Library/BaseMemoryLib.h>
 
 #define WINPE_RAM_DISK_BASE  0x6AC50000ULL
 #define WINPE_RAM_DISK_SIZE  0x14000000ULL
