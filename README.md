@@ -5,17 +5,16 @@ The dandelion build enables SimpleFbDxe/GOP for the 720x1600 LK framebuffer
 TianoCore logo is drawn. Debug output is limited to errors. This GOP path has
 not yet been verified on the phone.
 
-UEFI Fastboot and its WinPE-specific provider have been removed. The current
-tree has no eMMC/SDHCI host driver, so it cannot read `output\winpe.img` from a
-phone partition. WinPeRamDiskDxe registers a valid image already present at
-`0x6AC50000` and places `\EFI\Boot\bootaa64.efi` first in BootOrder. No current
-boot stage loads the image there.
+UEFI Fastboot and its WinPE-specific provider have been removed. The platform
+now includes a polling, read-only MSDC0 host for eMMC and the standard EDK2
+MmcDxe, DiskIoDxe, and PartitionDxe stack. The host rejects MMC block-write,
+erase, and EXT_CSD switch commands; it has no write-data path.
 
-The 320 MiB `output\winpe.img` compresses to about 207 MB. That exceeds the
-usual 64-128 MiB Android boot partition size, so it is not embedded in
-`boot-uefi.img`. Autonomous WinPE boot remains blocked until an eMMC driver is
-added or a verified larger image-storage path is available. The actual boot
-partition capacity has not been queried from a connected phone.
+WinPeRamDiskDxe finds the GPT partition named `cache`, requires its size to be
+432 MiB, reads the first 320 MiB into the reserved buffer at `0x6AC50000`,
+validates its FAT32/MBR layout, registers it as a RAM disk, and sets `BootNext`
+to `\EFI\Boot\bootaa64.efi`. The controller and this boot flow still require
+validation on the Redmi 9A hardware.
 
 UART works too, but for it, you must first disable FrameBufferSerialLib in MT6765Pkg.dsc
 
@@ -35,13 +34,14 @@ Administrator and execute `.\tools\build_winpe.ps1`. The script creates a
 320 MiB FAT32 image at `output\winpe.img` with the ARM64 boot files and a
 compressed WinPE image.
 
-Flash the firmware from Android Fastboot and reboot:
+Write the raw WinPE image to the 432 MiB `cache` partition, then flash the
+firmware and reboot from Android Fastboot. This overwrites the existing
+contents of `cache`; verify the target device and image before flashing:
 ```
+fastboot flash cache C:\path\to\output\winpe.img
 fastboot flash boot C:\path\to\boot-uefi.img
 fastboot reboot
 ```
-There is currently no supported command to load `winpe.img` into UEFI RAM:
-the UEFI build has no eMMC reader or USB device-controller transport.
 
 # Credits
 [edk2-exynos7885](https://github.com/sonic011gamer/edk2-exynos7885/) - I based this port on this tree

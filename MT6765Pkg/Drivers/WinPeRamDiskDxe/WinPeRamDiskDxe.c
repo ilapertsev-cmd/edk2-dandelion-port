@@ -1,5 +1,5 @@
 /** @file
-  Register Redmi 9A's fixed WinPE FAT32 image in RAM.
+  Load Redmi 9A's WinPE image from the cache partition into a RAM disk.
 **/
 
 #include <Uefi.h>
@@ -8,12 +8,137 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/DebugLib.h>
+#include <Guid/GlobalVariable.h>
+#include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
+#include <Protocol/PartitionInfo.h>
 #include <Protocol/RamDisk.h>
 #include <Protocol/SimpleFileSystem.h>
 
 #include <Configuration/WinPeRamDisk.h>
+
+STATIC
+EFI_STATUS
+WinPeReadCacheImage (
+  VOID
+  )
+{
+  EFI_STATUS                    Status;
+  EFI_HANDLE                    *Handles;
+  UINTN                         HandleCount;
+  UINTN                         Index;
+  UINTN                         CacheMatches;
+  EFI_PARTITION_INFO_PROTOCOL   *PartitionInfo;
+  EFI_BLOCK_IO_PROTOCOL         *BlockIo;
+  EFI_HANDLE                    CacheHandle;
+  UINT64                        ExpectedBlockCount;
+
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiPartitionInfoProtocolGuid,
+                  NULL,
+                  &HandleCount,
+                  &Handles
+                  );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  ExpectedBlockCount = WINPE_CACHE_PARTITION_SIZE / WINPE_CACHE_BLOCK_SIZE;
+  CacheMatches       = 0;
+  CacheHandle        = NULL;
+  Status             = EFI_NOT_FOUND;
+
+  for (Index = 0; Index < HandleCount; Index++) {
+    Status = gBS->HandleProtocol (
+                    Handles[Index],
+                    &gEfiPartitionInfoProtocolGuid,
+                    (VOID **)&PartitionInfo
+                    );
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+
+    if ((PartitionInfo->Type != PARTITION_TYPE_GPT) ||
+        (CompareMem (
+           PartitionInfo->Info.Gpt.PartitionName,
+           L"cache",
+           sizeof (L"cache")
+           ) != 0)) {
+      continue;
+    }
+
+    CacheMatches++;
+    if (CacheMatches > 1) {
+      Status = EFI_COMPROMISED_DATA;
+      break;
+    }
+
+    CacheHandle = Handles[Index];
+  }
+
+  if (!EFI_ERROR (Status) && (CacheMatches == 0)) {
+    Status = EFI_NOT_FOUND;
+  }
+
+  if (!EFI_ERROR (Status) && (CacheMatches == 1)) {
+    Status = gBS->HandleProtocol (
+                    CacheHandle,
+                    &gEfiPartitionInfoProtocolGuid,
+                    (VOID **)&PartitionInfo
+                    );
+    if (!EFI_ERROR (Status) &&
+        (PartitionInfo->Revision != EFI_PARTITION_INFO_PROTOCOL_REVISION)) {
+      Status = EFI_COMPROMISED_DATA;
+    }
+
+    if (!EFI_ERROR (Status)) {
+      Status = gBS->HandleProtocol (
+                      CacheHandle,
+                      &gEfiBlockIoProtocolGuid,
+                      (VOID **)&BlockIo
+                      );
+    }
+
+    if (!EFI_ERROR (Status) &&
+        ((BlockIo->Media == NULL) ||
+         !BlockIo->Media->MediaPresent ||
+         !BlockIo->Media->LogicalPartition ||
+         (BlockIo->Media->BlockSize != WINPE_CACHE_BLOCK_SIZE) ||
+         (PartitionInfo->Info.Gpt.EndingLBA < PartitionInfo->Info.Gpt.StartingLBA) ||
+         ((PartitionInfo->Info.Gpt.EndingLBA - PartitionInfo->Info.Gpt.StartingLBA) !=
+          (ExpectedBlockCount - 1)) ||
+         (BlockIo->Media->LastBlock != (ExpectedBlockCount - 1)))) {
+      Status = EFI_COMPROMISED_DATA;
+    }
+
+    if (!EFI_ERROR (Status)) {
+      SetMem (
+        (VOID *)(UINTN)WINPE_RAM_DISK_BASE,
+        (UINTN)WINPE_RAM_DISK_SIZE,
+        0
+        );
+      Status = BlockIo->ReadBlocks (
+                          BlockIo,
+                          BlockIo->Media->MediaId,
+                          0,
+                          (UINTN)WINPE_RAM_DISK_SIZE,
+                          (VOID *)(UINTN)WINPE_RAM_DISK_BASE
+                          );
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "Reading WinPE image from cache failed: %r\n", Status));
+      }
+    }
+  }
+
+  if (HandleCount != 0) {
+    FreePool (Handles);
+  }
+
+  return Status;
+}
 
 STATIC
 EFI_STATUS
@@ -33,6 +158,7 @@ WinPeAddBootOption (
   UINTN                            RamDiskPathLength;
   EFI_BOOT_MANAGER_LOAD_OPTION     BootOption;
   BOOLEAN                          Found;
+  UINT16                           BootNext;
 
   EfiBootManagerConnectAll ();
   Status = gBS->LocateHandleBuffer (
@@ -110,6 +236,29 @@ WinPeAddBootOption (
     }
 
     Status = EfiBootManagerAddLoadOptionVariable (&BootOption, 0);
+    if (!EFI_ERROR (Status)) {
+      BootNext = (UINT16)BootOption.OptionNumber;
+      Status = gRT->SetVariable (
+                      EFI_BOOT_NEXT_VARIABLE_NAME,
+                      &gEfiGlobalVariableGuid,
+                      EFI_VARIABLE_NON_VOLATILE |
+                      EFI_VARIABLE_BOOTSERVICE_ACCESS |
+                      EFI_VARIABLE_RUNTIME_ACCESS,
+                      sizeof (BootNext),
+                      &BootNext
+                      );
+      if (EFI_ERROR (Status)) {
+        EFI_STATUS  DeleteStatus;
+
+        DeleteStatus = EfiBootManagerDeleteLoadOptionVariable (
+                         BootOption.OptionNumber,
+                         LoadOptionTypeBoot
+                         );
+        if (EFI_ERROR (DeleteStatus)) {
+          DEBUG ((DEBUG_ERROR, "Removing failed WinPE boot option failed: %r\n", DeleteStatus));
+        }
+      }
+    }
 
     EfiBootManagerFreeLoadOption (&BootOption);
     Found = !EFI_ERROR (Status);
@@ -170,14 +319,24 @@ WinPeRamDiskEntryPoint (
   EFI_RAM_DISK_PROTOCOL     *RamDisk;
   EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
 
+  (VOID)ImageHandle;
+  (VOID)SystemTable;
+
   Status = WinPeRemoveStaleBootOptions ();
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "Removing stale WinPE boot option failed: %r\n", Status));
     return Status;
   }
 
-  if (!WinPeIsValidImage ((CONST VOID *)(UINTN)WINPE_RAM_DISK_BASE, WINPE_RAM_DISK_SIZE)) {
-    return EFI_SUCCESS;
+  Status = WinPeReadCacheImage ();
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "Locating or reading the WinPE cache partition failed: %r\n", Status));
+    return Status;
+  }
+
+  if (!WinPeIsValidImage ((CONST VOID *)(UINTN)WINPE_RAM_DISK_BASE, (UINTN)WINPE_RAM_DISK_SIZE)) {
+    DEBUG ((DEBUG_ERROR, "The image in cache is not a valid WinPE FAT32/MBR image\n"));
+    return EFI_COMPROMISED_DATA;
   }
 
   Status = gBS->LocateProtocol (

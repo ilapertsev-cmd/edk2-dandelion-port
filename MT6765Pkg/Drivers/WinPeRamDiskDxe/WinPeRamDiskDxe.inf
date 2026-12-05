@@ -1,5 +1,5 @@
 ## @file
-#  Registers the fixed 320 MB WinPE RAM disk address with RamDiskDxe.
+#  Reads WinPE from the cache partition and registers its RAM disk.
 ##
 
 [Defines]
@@ -25,15 +25,19 @@
   MemoryAllocationLib
   UefiBootManagerLib
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
   UefiDriverEntryPoint
   DebugLib
 
 [Guids]
+  gEfiGlobalVariableGuid
   gEfiVirtualDiskGuid
 
 [Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiPartitionInfoProtocolGuid
   gEfiRamDiskProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
 
 [Depex]
-  gEfiRamDiskProtocolGuid
+  gEfiRamDiskProtocolGuid AND gEfiBlockIoProtocolGuid AND gEfiPartitionInfoProtocolGuid

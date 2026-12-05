@@ -219,6 +219,8 @@
   #
   # FAT filesystem + GPT/MBR partitioning
   #
+  MT6765Pkg/Drivers/Msdc0ReadOnlyDxe/Msdc0ReadOnlyDxe.inf
+  EmbeddedPkg/Universal/MmcDxe/MmcDxe.inf
   MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf
   MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
   MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
