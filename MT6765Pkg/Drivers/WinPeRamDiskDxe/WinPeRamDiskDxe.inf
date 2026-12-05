@@ -18,6 +18,7 @@
   MT6765Pkg/MT6765Pkg.dec
 
 [LibraryClasses]
+  BaseMemoryLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   DebugLib
