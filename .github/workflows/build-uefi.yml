@@ -1,0 +1,80 @@
+name: build-uefi
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout port
+        uses: actions/checkout@v4
+        with:
+          path: port
+
+      - name: Checkout edk2 (edk2-stable202302, recursive)
+        uses: actions/checkout@v4
+        with:
+          repository: tianocore/edk2
+          ref: edk2-stable202302
+          path: port/edk2
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Checkout edk2-platforms
+        uses: actions/checkout@v4
+        with:
+          repository: tianocore/edk2-platforms
+          path: port/edk2-platforms
+          fetch-depth: 1
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential uuid-dev iasl nasm python3 \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            device-tree-compiler bc bison flex libssl-dev
+
+      - name: Install mkbootimg
+        run: |
+          python3 -m pip install --break-system-packages mkbootimg
+          mkbootimg --help 2>&1 | head -2 || true
+
+      - name: Cache BaseTools binaries
+        uses: actions/cache@v4
+        with:
+          path: port/edk2/BaseTools/Source/C/bin
+          key: basetools-${{ runner.os }}-${{ hashFiles('port/edk2/BaseTools/Source/C/**') }}
+          restore-keys: |
+            basetools-${{ runner.os }}-
+
+      - name: Build BaseTools
+        run: make -C port/edk2/BaseTools -j$(nproc)
+
+      - name: Build UEFI (BootShim + MT6765Pkg)
+        run: |
+          cd port
+          export GCC5_AARCH64_PREFIX=aarch64-linux-gnu-
+          export PYTHON_COMMAND=python3
+          export PYTHON3_ENABLE=TRUE
+          ./build.sh
+
+      - name: Check boot-uefi.img
+        run: |
+          cd port
+          ls -la boot-uefi.img workspace/UEFI.gz BootShim/BootShim.bin blobs/dtb blobs/initramfs
+          test -s boot-uefi.img
+          echo "boot-uefi.img: $(stat -c%s boot-uefi.img) bytes"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-uefi
+          path: port/boot-uefi.img
+          if-no-files-found: error
