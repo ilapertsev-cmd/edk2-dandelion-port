@@ -2,3 +2,5 @@
 boot-uefi.img
 edk2
 edk2-platforms
+__pycache__/
+*.pyc
