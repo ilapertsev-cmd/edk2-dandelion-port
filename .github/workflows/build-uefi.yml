@@ -8,7 +8,9 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # ubuntu-22.04: edk2-stable202302 BaseTools (Pccts/dlg, VfrCompile) uses
+    # K&R function definitions that GCC 14/15 reject; GCC 12 still accepts them.
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
 
     steps:
