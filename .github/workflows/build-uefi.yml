@@ -43,13 +43,6 @@ jobs:
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             device-tree-compiler bc bison flex libssl-dev
 
-      - name: Install mkbootimg
-        run: |
-          curl -fsSL -o /usr/local/bin/mkbootimg \
-            https://raw.githubusercontent.com/LineageOS/android_system_tools_mkbootimg/lineage-21.0/mkbootimg.py
-          chmod +x /usr/local/bin/mkbootimg
-          mkbootimg --help 2>&1 | head -2 || true
-
       - name: Cache BaseTools binaries
         uses: actions/cache@v4
         with:
