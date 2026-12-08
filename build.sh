@@ -23,7 +23,7 @@ python3 tools/mkbootimg/mkbootimg.py \
 	--base 0x40000000 \
 	--kernel_offset 0x00080000 \
 	--ramdisk_offset 0x11b00000 \
-	--second_offset 0x0ff00000 \
+	--second_offset 0x00f00000 \
 	--tags_offset 0x07880000 \
 	--dtb_offset 0x07880000 \
 	--header_version 2 \
