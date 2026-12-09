@@ -83,13 +83,13 @@ _Entry:
 	 *   +0x04 WDT_LENGTH : timeout ticks
 	 *   +0x08 WDT_RESTART: write 0x1971 to apply
 	 * ------------------------------------------------------------------- */
-	/* Disable WDT: MTK TOP_RGU uses "write-1-to-KEY" semantics.
-	 * KEY = bit31. To disable: write KEY=1 + ENABLE=0.
-	 * LK constant 0x22000000 has KEY=0. Correct disable = 0xA2000000
-	 * (KEY=1 | 0x22000000 with bit0=0). Then kick with 0x1971.
+	/* Disable WDT: MTK TOP_RGU WDT_MODE.
+	 * Upper 16 bits = key (0x2200), bit0 = WDT_EN.
+	 * LK uses 0x22000000 (key=0x2200, enable=0) - confirmed by 22 aligned
+	 * hits of 0x22000000 in stock lk.img. Write 0x22000000 then kick.
 	 */
 	ldr		x2, =0x10007000
-	ldr		w3, =0xA2000000		/* KEY(bit31)=1 | LK config | ENABLE=0 */
+	ldr		w3, =0x22000000		/* KEY=0x2200, ENABLE=0 */
 	str		w3, [x2, #0x00]		/* WDT_MODE: disable */
 	str		wzr, [x2, #0x04]	/* WDT_LENGTH: no timeout */
 	ldr		w3, =0x1971
