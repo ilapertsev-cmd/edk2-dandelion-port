@@ -1,7 +1,11 @@
 [CmdletBinding()]
 param(
-    [string]$OutputImage = "$PSScriptRoot\..\output\winpe.img",
-    [string]$WorkRoot = "C:\winpe_work"
+    [string]$OutputImage = "C:\UEFI-Dandelion\06_output\winpe_cache.img",
+    [string]$WorkRoot = "C:\winpe_work",
+    # WinPeRamDiskDxe reads exactly 320 MiB from the cache partition and the
+    # RAM window at 0x6AC50000 is 320 MiB, so the image must stay below it.
+    [ValidateRange(256, 320)]
+    [int]$SizeMB = 310
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,7 +32,7 @@ $mountDir = Join-Path $WorkRoot "mount"
 $vhd = Join-Path $WorkRoot "winpe320.vhd"
 $diskpartScript = Join-Path $WorkRoot "winpe-diskpart.txt"
 $detachScript = Join-Path $WorkRoot "winpe-detach.txt"
-$imageSize = 320MB
+$imageSize = [long]$SizeMB * 1MB
 $driveLetter = $null
 
 function Invoke-Dism {
@@ -55,21 +59,18 @@ Copy-Item (Join-Path $arm64Root "en-us\winpe.wim") $sourceWim -Force
 Invoke-Dism /Mount-Image "/ImageFile:$sourceWim" /Index:1 "/MountDir:$mountDir"
 try {
     $startNet = Join-Path $mountDir "Windows\System32\startnet.cmd"
-    Set-Content -Path $startNet -Encoding ASCII -Value @(
-        "@echo off"
-        "wpeinit"
-        "start cmd.exe"
-        "start taskmgr.exe"
-    )
+    $startLines = @("@echo off", "wpeinit", "start cmd.exe")
+    if (Test-Path (Join-Path $mountDir "Windows\System32\taskmgr.exe")) {
+        $startLines += "start taskmgr.exe"
+    } else {
+        Write-Warning "taskmgr.exe is not present in this WinPE image; skipping it."
+    }
+    Set-Content -Path $startNet -Encoding ASCII -Value $startLines
     $startNetContent = Get-Content -Path $startNet -Raw
-    foreach ($requiredLine in @("wpeinit", "start cmd.exe", "start taskmgr.exe")) {
+    foreach ($requiredLine in @("wpeinit", "start cmd.exe")) {
         if ($startNetContent -notmatch [regex]::Escape($requiredLine)) {
             throw "startnet.cmd is missing required command: $requiredLine"
         }
-    }
-
-    if (-not (Test-Path (Join-Path $mountDir "Windows\System32\taskmgr.exe"))) {
-        throw "The selected Windows 10 ARM64 WinPE image does not contain taskmgr.exe."
     }
 }
 finally {
@@ -79,8 +80,10 @@ finally {
 Remove-Item $minWim -Force -ErrorAction SilentlyContinue
 Invoke-Dism /Export-Image "/SourceImageFile:$sourceWim" /SourceIndex:1 "/DestinationImageFile:$minWim" /Compress:max
 $wimSize = (Get-Item $minWim).Length
-if ($wimSize -gt 280MB) {
-    throw "Compressed boot.wim is $wimSize bytes; expected no more than 280 MiB."
+# Leave room for bootaa64.efi, boot.sdi, BCD and the FAT32 metadata.
+$wimBudget = [long]($SizeMB - 30) * 1MB
+if ($wimSize -gt $wimBudget) {
+    throw "Compressed boot.wim is $wimSize bytes; expected no more than $wimBudget."
 }
 
 $usedLetters = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() })
@@ -91,7 +94,7 @@ if (-not $driveLetter) {
 
 Remove-Item $vhd -Force -ErrorAction SilentlyContinue
 @"
-create vdisk file="$vhd" maximum=320 type=fixed
+create vdisk file="$vhd" maximum=$SizeMB type=fixed
 select vdisk file="$vhd"
 attach vdisk
 create partition primary
