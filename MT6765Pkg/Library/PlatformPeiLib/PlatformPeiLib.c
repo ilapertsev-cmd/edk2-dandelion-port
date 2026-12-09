@@ -27,16 +27,18 @@
  *   +0x08 WDT_RESTART: write 0x1971 to apply/kick
  *
  * LK leaves the watchdog armed (it prints "[WDT] wdt init").  If we do not
- * kill it before the DXE phase, the box reboots mid-boot.  Disabling is a
- * write of KEY|~ENABLE then a restart poke; the exact 0x22000000 value is
- * what LK itself writes when it reconfigures WDT_MODE (97 hits of the
- * constant in lk.img).
+ * kill it before the DXE phase, the box reboots mid-boot.
+ *
+ * MTK TOP_RGU uses "write-1-to-KEY" semantics (KEY = bit31).
+ * To DISABLE: write KEY=1 + ENABLE=0. LK constant 0x22000000 has KEY=0.
+ * Correct disable value = 0xA2000000 (0x80000000 | 0x22000000 with bit0=0).
+ * Then kick with 0x1971 to apply.
  */
 #define TOPRGU_BASE      0x10007000
 #define WDT_MODE_OFFSET  0x00
 #define WDT_LENGTH_OFFSET 0x04
 #define WDT_RESTART_OFFSET 0x08
-#define WDT_MODE_KEY     0x22000000u  /* KEY(bit31) | 0x2000000 LK config */
+#define WDT_MODE_DISABLE 0xA2000000u  /* KEY(bit31)=1 | LK config | ENABLE=0 */
 #define WDT_RESTART_MAGIC 0x1971
 
 STATIC
@@ -55,7 +57,7 @@ DandelionWatchdogDisable (
     ));
 
   /* KEY(bit31)=1 (write-1-to-key semantics) with ENABLE(bit0)=0. */
-  MmioWrite32 (TOPRGU_BASE + WDT_MODE_OFFSET, WDT_MODE_KEY);
+  MmioWrite32 (TOPRGU_BASE + WDT_MODE_OFFSET, WDT_MODE_DISABLE);
   MmioWrite32 (TOPRGU_BASE + WDT_LENGTH_OFFSET, 0);
   /* Kick so the new (disabled) mode takes effect. */
   MmioWrite32 (TOPRGU_BASE + WDT_RESTART_OFFSET, WDT_RESTART_MAGIC);

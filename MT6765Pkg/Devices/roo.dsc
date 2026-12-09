@@ -13,17 +13,18 @@
 
 [PcdsFixedAtBuild.common]
   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x40000000
-  gArmTokenSpaceGuid.PcdSystemMemorySize|0xc0000000
+  gArmTokenSpaceGuid.PcdSystemMemorySize|0x20000000
   gEmbeddedTokenSpaceGuid.PcdPrePiStackBase|0x40C00000
   gEmbeddedTokenSpaceGuid.PcdPrePiStackSize|0x00040000
   gMT6765PkgTokenSpaceGuid.PcdUefiMemPoolBase|0x40D00000
   gMT6765PkgTokenSpaceGuid.PcdUefiMemPoolSize|0x03300000
   gArmTokenSpaceGuid.PcdCpuVectorBaseAddress|0x40C40000
-  # Dandelion (Redmi 9A): 720x1600 panel, BGRA8888.  The LK mblock display
-  # window is 0x7BEE0000..0x7CD00000 (14.1 MB, sits right below TEE); we
-  # put the VDO framebuffer at its start.  720*1600*4 = 0x465000 bytes,
-  # stride 2880 (720*4), tightly packed - no 736/768 padding on this panel.
-  gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferAddress|0x7BEE0000
+  # Dandelion (Redmi 9A): 720x1600 panel, BGRA8888 (eBGRA8888 in LK).
+  # Stock DTB memory node: 0x40000000 + 0x20000000 = 512 MB.
+  # dtbo ATAG: atag,videolfb-fb_base_l = 0x5E605000 (inside 512 MB).
+  # LK mblock chooses fb_pa at runtime; we use the dtbo value.
+  # 720*1600*4 = 0x465000 bytes, stride 2880 (720*4), tightly packed.
+  gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferAddress|0x5E605000
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferWidth|720
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferHeight|1600
   gMT6765PkgTokenSpaceGuid.PcdMipiFrameBufferVisibleWidth|720
