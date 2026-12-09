@@ -20,12 +20,32 @@
 
 #include <Configuration/WinPeRamDisk.h>
 
-#define WINPE_ERROR_STALL_US       15000000U
 #define WINPE_READ_CHUNK_SIZE      0x00100000U
 #define WINPE_PROGRESS_INTERVAL    0x04000000U
+#define MSDC0_BASE                 0x11230000U
+#define MSDC_INT_OFFSET            0x00CU
+#define MSDC_FIFOCS_OFFSET         0x014U
+#define SDC_STS_OFFSET             0x03CU
+#define WINPE_FAT32_SECTOR_SIZE    512U
+#define WINPE_FAT32_ENTRY_SIZE     32U
+#define WINPE_FAT32_EOC_MIN        0x0FFFFFF8U
+#define WINPE_FAT32_BAD_CLUSTER    0x0FFFFFF7U
 
 STATIC BOOLEAN  mUseConsoleOut;
 STATIC BOOLEAN  mSummaryOutput;
+
+typedef struct {
+  CONST UINT8  *Image;
+  UINTN        ImageSize;
+  UINT64       VolumeOffset;
+  UINT64       VolumeSize;
+  UINT64       FatOffset;
+  UINT64       DataOffset;
+  UINT32       SectorsPerCluster;
+  UINT32       ClusterSize;
+  UINT32       ClusterCount;
+  UINT32       RootCluster;
+} WINPE_FAT32_VOLUME;
 
 STATIC
 VOID
@@ -127,17 +147,545 @@ WinPePrintStatusSummary (
       sizeof (Message),
       L"[%u] %a: %r\n",
       (UINT32)(Index + 1),
-      (Index == 0) ? "Watchdog" :
-      (Index == 1) ? "BlockIo enumeration" :
-      (Index == 2) ? "Cache GPT/read/MBR" :
-      (Index == 3) ? "RAM disk register/connect" :
-                     "LoadImage/StartImage",
+      (Index == 0) ? "Watchdog disable" :
+      (Index == 1) ? "BlockIo/GPT search" :
+      (Index == 2) ? "Cache read/MBR" :
+      (Index == 3) ? "RAMdisk/UEFI boot" :
+                     "Embedded FAT32 boot",
       Statuses[Index]
       );
     WinPeWriteDiagnostic16 (Message);
   }
 
   mSummaryOutput = FALSE;
+}
+
+STATIC
+VOID
+WinPePrintCacheBytes (
+  IN CONST UINT8  *Image
+  )
+{
+  CHAR16  Message[128];
+
+  mSummaryOutput = TRUE;
+  UnicodeSPrint (
+    Message,
+    sizeof (Message),
+    L"cache[0..15]: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+    (UINT32)Image[0],  (UINT32)Image[1],  (UINT32)Image[2],  (UINT32)Image[3],
+    (UINT32)Image[4],  (UINT32)Image[5],  (UINT32)Image[6],  (UINT32)Image[7],
+    (UINT32)Image[8],  (UINT32)Image[9],  (UINT32)Image[10], (UINT32)Image[11],
+    (UINT32)Image[12], (UINT32)Image[13], (UINT32)Image[14], (UINT32)Image[15]
+    );
+  WinPeWriteDiagnostic16 (Message);
+  UnicodeSPrint (
+    Message,
+    sizeof (Message),
+    L"cache[0x1FE..1FF]: %02x %02x\n",
+    (UINT32)Image[0x1FE],
+    (UINT32)Image[0x1FF]
+    );
+  WinPeWriteDiagnostic16 (Message);
+  mSummaryOutput = FALSE;
+}
+
+STATIC
+VOID
+WinPePrintMsdcRegisters (
+  IN EFI_STATUS  ReadStatus
+  )
+{
+  CHAR16  Message[160];
+
+  mSummaryOutput = TRUE;
+  UnicodeSPrint (
+    Message,
+    sizeof (Message),
+    L"Read status=%r MSDC_INT=0x%08x SDC_STS=0x%08x MSDC_FIFOCS=0x%08x\n",
+    ReadStatus,
+    MmioRead32 (MSDC0_BASE + MSDC_INT_OFFSET),
+    MmioRead32 (MSDC0_BASE + SDC_STS_OFFSET),
+    MmioRead32 (MSDC0_BASE + MSDC_FIFOCS_OFFSET)
+    );
+  WinPeWriteDiagnostic16 (Message);
+  mSummaryOutput = FALSE;
+}
+
+STATIC
+BOOLEAN
+WinPeIsBufferZero (
+  IN CONST UINT8  *Buffer,
+  IN UINTN        Size
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; Index < Size; Index++) {
+    if (Buffer[Index] != 0) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
+STATIC
+UINT16
+WinPeReadLe16 (
+  IN CONST UINT8  *Buffer
+  )
+{
+  return (UINT16)(Buffer[0] | ((UINT16)Buffer[1] << 8));
+}
+
+STATIC
+UINT32
+WinPeReadLe32 (
+  IN CONST UINT8  *Buffer
+  )
+{
+  return (UINT32)Buffer[0] |
+         ((UINT32)Buffer[1] << 8) |
+         ((UINT32)Buffer[2] << 16) |
+         ((UINT32)Buffer[3] << 24);
+}
+
+STATIC
+EFI_STATUS
+WinPeFat32InitializeAt (
+  IN  CONST UINT8          *Image,
+  IN  UINTN                ImageSize,
+  IN  UINT64               VolumeOffset,
+  IN  UINT64               PartitionSize,
+  OUT WINPE_FAT32_VOLUME   *Volume
+  )
+{
+  CONST UINT8  *BootSector;
+  UINT64       AvailableBytes;
+  UINT64       VolumeBytes;
+  UINT64       FatSectors;
+  UINT64       DataStartSector;
+  UINT32       BytesPerSector;
+  UINT32       TotalSectors;
+  UINT32       SectorsPerFat;
+  UINT32       ReservedSectors;
+  UINT32       NumberOfFats;
+  UINT32       RootCluster;
+  UINT32       SectorsPerCluster;
+  UINT32       ClusterCount;
+
+  if ((VolumeOffset > ImageSize) ||
+      ((ImageSize - VolumeOffset) < WINPE_FAT32_SECTOR_SIZE) ||
+      (PartitionSize < WINPE_FAT32_SECTOR_SIZE)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  AvailableBytes = ImageSize - VolumeOffset;
+  if (PartitionSize > AvailableBytes) {
+    PartitionSize = AvailableBytes;
+  }
+
+  BootSector = Image + VolumeOffset;
+  if ((BootSector[510] != 0x55) || (BootSector[511] != 0xAA)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  BytesPerSector   = WinPeReadLe16 (BootSector + 11);
+  SectorsPerCluster = BootSector[13];
+  ReservedSectors  = WinPeReadLe16 (BootSector + 14);
+  NumberOfFats     = BootSector[16];
+  SectorsPerFat    = WinPeReadLe32 (BootSector + 36);
+  RootCluster      = WinPeReadLe32 (BootSector + 44) & 0x0FFFFFFF;
+  TotalSectors     = WinPeReadLe16 (BootSector + 19);
+  if (TotalSectors == 0) {
+    TotalSectors = WinPeReadLe32 (BootSector + 32);
+  }
+
+  if ((BytesPerSector != WINPE_FAT32_SECTOR_SIZE) ||
+      (SectorsPerCluster == 0) ||
+      ((SectorsPerCluster & (SectorsPerCluster - 1)) != 0) ||
+      (SectorsPerCluster > 128) ||
+      (ReservedSectors == 0) ||
+      (NumberOfFats == 0) ||
+      (NumberOfFats > 2) ||
+      (SectorsPerFat == 0) ||
+      (TotalSectors == 0)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  VolumeBytes = (UINT64)TotalSectors * BytesPerSector;
+  if ((VolumeBytes > PartitionSize) || (VolumeBytes > AvailableBytes)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  FatSectors = (UINT64)NumberOfFats * SectorsPerFat;
+  DataStartSector = (UINT64)ReservedSectors + FatSectors;
+  if ((DataStartSector >= TotalSectors) ||
+      (((UINT64)SectorsPerFat * BytesPerSector / sizeof (UINT32)) < 3)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  ClusterCount = (UINT32)((TotalSectors - DataStartSector) / SectorsPerCluster);
+  if ((ClusterCount == 0) ||
+      (RootCluster < 2) ||
+      (RootCluster > ClusterCount + 1) ||
+      (((UINT64)SectorsPerFat * BytesPerSector / sizeof (UINT32)) <
+       ((UINT64)ClusterCount + 2))) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  Volume->Image            = Image;
+  Volume->ImageSize        = ImageSize;
+  Volume->VolumeOffset     = VolumeOffset;
+  Volume->VolumeSize       = VolumeBytes;
+  Volume->FatOffset        = VolumeOffset + ((UINT64)ReservedSectors * BytesPerSector);
+  Volume->DataOffset       = VolumeOffset + (DataStartSector * BytesPerSector);
+  Volume->SectorsPerCluster = SectorsPerCluster;
+  Volume->ClusterSize      = SectorsPerCluster * BytesPerSector;
+  Volume->ClusterCount     = ClusterCount;
+  Volume->RootCluster      = RootCluster;
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+WinPeFat32Initialize (
+  IN  CONST UINT8         *Image,
+  IN  UINTN               ImageSize,
+  OUT WINPE_FAT32_VOLUME  *Volume
+  )
+{
+  EFI_STATUS  Status;
+  UINTN       Index;
+  CONST UINT8 *Partition;
+  UINT32      StartLba;
+  UINT32      SectorCount;
+  UINT64      PartitionSize;
+
+  if ((ImageSize < WINPE_FAT32_SECTOR_SIZE) || (Volume == NULL)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  if ((Image[510] == 0x55) && (Image[511] == 0xAA)) {
+    for (Index = 0; Index < 4; Index++) {
+      Partition = Image + 446 + (Index * 16);
+      if ((Partition[4] != 0x0B) && (Partition[4] != 0x0C)) {
+        continue;
+      }
+
+      StartLba     = WinPeReadLe32 (Partition + 8);
+      SectorCount  = WinPeReadLe32 (Partition + 12);
+      PartitionSize = (UINT64)SectorCount * WINPE_FAT32_SECTOR_SIZE;
+      Status = WinPeFat32InitializeAt (
+                 Image,
+                 ImageSize,
+                 (UINT64)StartLba * WINPE_FAT32_SECTOR_SIZE,
+                 PartitionSize,
+                 Volume
+                 );
+      if (!EFI_ERROR (Status)) {
+        return EFI_SUCCESS;
+      }
+    }
+  }
+
+  return WinPeFat32InitializeAt (
+           Image,
+           ImageSize,
+           0,
+           ImageSize,
+           Volume
+           );
+}
+
+STATIC
+EFI_STATUS
+WinPeFat32ClusterOffset (
+  IN  WINPE_FAT32_VOLUME  *Volume,
+  IN  UINT32              Cluster,
+  OUT UINT64              *Offset
+  )
+{
+  UINT64  RelativeOffset;
+  UINT64  VolumeEnd;
+
+  if ((Cluster < 2) || (Cluster > Volume->ClusterCount + 1)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  RelativeOffset = (UINT64)(Cluster - 2) * Volume->ClusterSize;
+  VolumeEnd = Volume->VolumeOffset + Volume->VolumeSize;
+  if ((RelativeOffset > VolumeEnd - Volume->DataOffset) ||
+      (Volume->ClusterSize > (VolumeEnd - Volume->DataOffset - RelativeOffset)) ||
+      (Volume->DataOffset + RelativeOffset > Volume->ImageSize) ||
+      (Volume->ClusterSize > (Volume->ImageSize - (Volume->DataOffset + RelativeOffset)))) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  *Offset = Volume->DataOffset + RelativeOffset;
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+WinPeFat32NextCluster (
+  IN  WINPE_FAT32_VOLUME  *Volume,
+  IN  UINT32              Cluster,
+  OUT UINT32              *NextCluster,
+  OUT BOOLEAN             *EndOfChain
+  )
+{
+  UINT64  EntryOffset;
+  UINT64  FatSize;
+  UINT32  Value;
+
+  if ((Cluster < 2) || (Cluster > Volume->ClusterCount + 1)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  FatSize = (UINT64)(Volume->ClusterCount + 2) * sizeof (UINT32);
+  EntryOffset = Volume->FatOffset + ((UINT64)Cluster * sizeof (UINT32));
+  if ((EntryOffset < Volume->FatOffset) ||
+      (EntryOffset + sizeof (UINT32) > Volume->FatOffset + FatSize) ||
+      (EntryOffset + sizeof (UINT32) > Volume->VolumeOffset + Volume->VolumeSize) ||
+      (EntryOffset + sizeof (UINT32) > Volume->ImageSize)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  Value = WinPeReadLe32 (Volume->Image + EntryOffset) & 0x0FFFFFFF;
+  if (Value >= WINPE_FAT32_EOC_MIN) {
+    *EndOfChain = TRUE;
+    *NextCluster = 0;
+    return EFI_SUCCESS;
+  }
+
+  if ((Value < 2) || (Value == WINPE_FAT32_BAD_CLUSTER) ||
+      (Value > Volume->ClusterCount + 1)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  *EndOfChain = FALSE;
+  *NextCluster = Value;
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+WinPeFat32FindEntry (
+  IN  WINPE_FAT32_VOLUME  *Volume,
+  IN  UINT32              DirectoryCluster,
+  IN  CONST CHAR8         *ShortName,
+  OUT UINT8               *FoundEntry
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Cluster;
+  UINT32      NextCluster;
+  UINTN       ClusterHop;
+  UINTN       EntryIndex;
+  UINT64      ClusterOffset;
+  CONST UINT8 *Entry;
+  BOOLEAN     EndOfChain;
+
+  Cluster = DirectoryCluster;
+  for (ClusterHop = 0; ClusterHop < Volume->ClusterCount; ClusterHop++) {
+    Status = WinPeFat32ClusterOffset (Volume, Cluster, &ClusterOffset);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    for (EntryIndex = 0; EntryIndex < Volume->ClusterSize / WINPE_FAT32_ENTRY_SIZE; EntryIndex++) {
+      Entry = Volume->Image + ClusterOffset + (EntryIndex * WINPE_FAT32_ENTRY_SIZE);
+      if (Entry[0] == 0) {
+        return EFI_NOT_FOUND;
+      }
+
+      if ((Entry[0] == 0xE5) || (Entry[11] == 0x0F) || ((Entry[11] & 0x08) != 0)) {
+        continue;
+      }
+
+      if (CompareMem (Entry, ShortName, 11) == 0) {
+        CopyMem (FoundEntry, Entry, WINPE_FAT32_ENTRY_SIZE);
+        return EFI_SUCCESS;
+      }
+    }
+
+    Status = WinPeFat32NextCluster (Volume, Cluster, &NextCluster, &EndOfChain);
+    if (EFI_ERROR (Status) || EndOfChain) {
+      return EFI_ERROR (Status) ? Status : EFI_NOT_FOUND;
+    }
+
+    Cluster = NextCluster;
+  }
+
+  return EFI_COMPROMISED_DATA;
+}
+
+STATIC
+EFI_STATUS
+WinPeFat32LoadFile (
+  IN  EFI_HANDLE          ParentImageHandle,
+  IN  WINPE_FAT32_VOLUME  *Volume,
+  IN  CONST UINT8         *FileEntry
+  )
+{
+  EFI_STATUS           Status;
+  EFI_STATUS           UnloadStatus;
+  EFI_STATUS           FreeStatus;
+  EFI_PHYSICAL_ADDRESS PeAddress;
+  UINTN                PageCount;
+  UINT32               FileSize;
+  UINT32               Cluster;
+  UINT32               NextCluster;
+  UINTN                ClusterHop;
+  UINTN                CopySize;
+  UINTN                Copied;
+  UINT64               ClusterOffset;
+  VOID                 *PeBuffer;
+  EFI_HANDLE           LoadedImage;
+  UINTN                ExitDataSize;
+  CHAR16               *ExitData;
+  BOOLEAN              EndOfChain;
+
+  FileSize = WinPeReadLe32 (FileEntry + 28);
+  Cluster = ((UINT32)WinPeReadLe16 (FileEntry + 20) << 16) |
+            WinPeReadLe16 (FileEntry + 26);
+  Cluster &= 0x0FFFFFFF;
+  if ((FileSize < 2) || (Cluster < 2) ||
+      (FileSize > Volume->VolumeSize)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  PageCount = EFI_SIZE_TO_PAGES (FileSize);
+  PeAddress = 0;
+  Status = gBS->AllocatePages (
+                  AllocateAnyPages,
+                  EfiBootServicesData,
+                  PageCount,
+                  &PeAddress
+                  );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  PeBuffer = (VOID *)(UINTN)PeAddress;
+  Copied = 0;
+  for (ClusterHop = 0; (ClusterHop < Volume->ClusterCount) && (Copied < FileSize); ClusterHop++) {
+    Status = WinPeFat32ClusterOffset (Volume, Cluster, &ClusterOffset);
+    if (EFI_ERROR (Status)) {
+      goto FreePeBuffer;
+    }
+
+    CopySize = MIN (Volume->ClusterSize, FileSize - Copied);
+    CopyMem ((UINT8 *)PeBuffer + Copied, Volume->Image + ClusterOffset, CopySize);
+    Copied += CopySize;
+    if (Copied == FileSize) {
+      break;
+    }
+
+    Status = WinPeFat32NextCluster (Volume, Cluster, &NextCluster, &EndOfChain);
+    if (EFI_ERROR (Status) || EndOfChain) {
+      Status = EFI_COMPROMISED_DATA;
+      goto FreePeBuffer;
+    }
+
+    Cluster = NextCluster;
+  }
+
+  if ((Copied != FileSize) ||
+      (((UINT8 *)PeBuffer)[0] != 'M') ||
+      (((UINT8 *)PeBuffer)[1] != 'Z')) {
+    Status = EFI_COMPROMISED_DATA;
+    goto FreePeBuffer;
+  }
+
+  LoadedImage = NULL;
+  Status = gBS->LoadImage (
+                  FALSE,
+                  ParentImageHandle,
+                  NULL,
+                  PeBuffer,
+                  FileSize,
+                  &LoadedImage
+                  );
+  if (EFI_ERROR (Status)) {
+    goto FreePeBuffer;
+  }
+
+  ExitData     = NULL;
+  ExitDataSize = 0;
+  Status = gBS->StartImage (LoadedImage, &ExitDataSize, &ExitData);
+  if (ExitData != NULL) {
+    FreePool (ExitData);
+  }
+
+  if (!EFI_ERROR (Status)) {
+    Status = EFI_ABORTED;
+  }
+
+  UnloadStatus = gBS->UnloadImage (LoadedImage);
+  if (EFI_ERROR (UnloadStatus)) {
+    Status = UnloadStatus;
+  }
+
+FreePeBuffer:
+  FreeStatus = gBS->FreePages (PeAddress, PageCount);
+  if (!EFI_ERROR (Status) && EFI_ERROR (FreeStatus)) {
+    Status = FreeStatus;
+  }
+
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+WinPeTryEmbeddedBoot (
+  IN EFI_HANDLE  ParentImageHandle,
+  IN CONST UINT8 *Image,
+  IN UINTN       ImageSize
+  )
+{
+  EFI_STATUS         Status;
+  WINPE_FAT32_VOLUME Volume;
+  UINT8              EfiEntry[WINPE_FAT32_ENTRY_SIZE];
+  UINT8              BootEntry[WINPE_FAT32_ENTRY_SIZE];
+  UINT8              FileEntry[WINPE_FAT32_ENTRY_SIZE];
+  UINT32             EfiCluster;
+  UINT32             BootCluster;
+  UINT32             FileCluster;
+
+  Status = WinPeFat32Initialize (Image, ImageSize, &Volume);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = WinPeFat32FindEntry (&Volume, Volume.RootCluster, "EFI        ", EfiEntry);
+  if (EFI_ERROR (Status) || ((EfiEntry[11] & 0x10) == 0)) {
+    return EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA;
+  }
+
+  EfiCluster = ((UINT32)WinPeReadLe16 (EfiEntry + 20) << 16) |
+               WinPeReadLe16 (EfiEntry + 26);
+  Status = WinPeFat32FindEntry (&Volume, EfiCluster, "BOOT       ", BootEntry);
+  if (EFI_ERROR (Status) || ((BootEntry[11] & 0x10) == 0)) {
+    return EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA;
+  }
+
+  BootCluster = ((UINT32)WinPeReadLe16 (BootEntry + 20) << 16) |
+                WinPeReadLe16 (BootEntry + 26);
+  Status = WinPeFat32FindEntry (&Volume, BootCluster, "BOOTAA64EFI", FileEntry);
+  if (EFI_ERROR (Status) || ((FileEntry[11] & 0x10) != 0)) {
+    return EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA;
+  }
+
+  FileCluster = ((UINT32)WinPeReadLe16 (FileEntry + 20) << 16) |
+                WinPeReadLe16 (FileEntry + 26);
+  if ((FileCluster < 2) || (FileCluster > Volume.ClusterCount + 1)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  return WinPeFat32LoadFile (ParentImageHandle, &Volume, FileEntry);
 }
 
 STATIC
@@ -236,6 +784,7 @@ WinPeReadImageFromBlockIo (
                         (VOID *)(UINTN)(WINPE_RAM_DISK_BASE + Offset)
                         );
     if (EFI_ERROR (Status)) {
+                          WinPePrintMsdcRegisters (Status);
       return Status;
     }
 
@@ -462,8 +1011,9 @@ WinPeReadCacheFromRawGpt (
                        Sector
                        );
     if (EFI_ERROR (Status)) {
+                         WinPePrintMsdcRegisters (Status);
       FreePool (Sector);
-      continue;
+                         break;
     }
 
     GptHeader = (EFI_PARTITION_TABLE_HEADER *)Sector;
@@ -517,8 +1067,9 @@ WinPeReadCacheFromRawGpt (
                        );
     FreePool (Sector);
     if (EFI_ERROR (Status)) {
+      WinPePrintMsdcRegisters (Status);
       FreePool (EntryBuffer);
-      continue;
+      break;
     }
 
     Entries          = (EFI_PARTITION_ENTRY *)EntryBuffer;
@@ -592,6 +1143,15 @@ WinPeReadCacheImage (
   EFI_BLOCK_IO_PROTOCOL        *BlockIo;
   EFI_HANDLE                   CacheHandle;
   UINT64                       ExpectedBlockCount;
+
+  Status = WinPeReadCacheFromRawGpt ();
+  if (!EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (Status != EFI_NOT_FOUND) {
+    return Status;
+  }
 
   WinPeWriteDiagnostic ("[2] Partition 'cache' (432 MiB): searching\n");
   Handles     = NULL;
@@ -900,8 +1460,16 @@ WinPeRamDiskEntryPoint (
 
   Status = WinPeReadCacheImage ();
   Image        = (CONST UINT8 *)(UINTN)WINPE_RAM_DISK_BASE;
+  WinPePrintCacheBytes (Image);
   if (EFI_ERROR (Status)) {
     Statuses[2] = Status;
+    goto Done;
+  }
+
+  if (WinPeIsBufferZero (Image, (UINTN)WINPE_RAM_DISK_SIZE)) {
+    Status = EFI_DEVICE_ERROR;
+    Statuses[2] = Status;
+    WinPePrintMsdcRegisters (Status);
     goto Done;
   }
 
@@ -919,36 +1487,48 @@ WinPeRamDiskEntryPoint (
                   NULL,
                   (VOID **)&RamDisk
                   );
-  if (EFI_ERROR (Status)) {
-    Statuses[3] = Status;
-    goto Done;
+  if (!EFI_ERROR (Status)) {
+    DevicePath = NULL;
+    Status = RamDisk->Register (
+                       WINPE_RAM_DISK_BASE,
+                       WINPE_RAM_DISK_SIZE,
+                       &gEfiVirtualDiskGuid,
+                       NULL,
+                       &DevicePath
+                       );
+    if (!EFI_ERROR (Status) && (DevicePath == NULL)) {
+      Status = EFI_DEVICE_ERROR;
+    }
+
+    if (EFI_ERROR (Status)) {
+      DevicePath = NULL;
+    }
   }
 
-  DevicePath = NULL;
-  Status = RamDisk->Register (
-                     WINPE_RAM_DISK_BASE,
-                     WINPE_RAM_DISK_SIZE,
-                     &gEfiVirtualDiskGuid,
-                     NULL,
-                     &DevicePath
-                     );
-  if (!EFI_ERROR (Status) && (DevicePath == NULL)) {
-    Status = EFI_DEVICE_ERROR;
+  if (!EFI_ERROR (Status)) {
+    Status = WinPeConnectRamDiskController (DevicePath);
   }
 
-  if (EFI_ERROR (Status)) {
-    Statuses[3] = Status;
-    goto Done;
+  if (!EFI_ERROR (Status)) {
+    Status = WinPeLoadAndStartImage (ImageHandle, DevicePath);
+    if (!EFI_ERROR (Status)) {
+      Status = EFI_ABORTED;
+    }
   }
 
-  Status = WinPeConnectRamDiskController (DevicePath);
-  if (EFI_ERROR (Status)) {
-    Statuses[3] = Status;
-    goto Done;
+  Statuses[3] = Status;
+  if (EFI_ERROR (Status) && (DevicePath != NULL) && (RamDisk != NULL)) {
+    EFI_STATUS  UnregisterStatus;
+
+    UnregisterStatus = RamDisk->Unregister (DevicePath);
+    if (!EFI_ERROR (UnregisterStatus)) {
+      DevicePath = NULL;
+    } else {
+      Statuses[3] = UnregisterStatus;
+    }
   }
 
-  Statuses[3] = EFI_SUCCESS;
-  Status = WinPeLoadAndStartImage (ImageHandle, DevicePath);
+  Status = WinPeTryEmbeddedBoot (ImageHandle, Image, (UINTN)WINPE_RAM_DISK_SIZE);
   Statuses[4] = Status;
   if (EFI_ERROR (Status)) {
     goto Done;
@@ -961,16 +1541,16 @@ Done:
     UnregisterStatus = RamDisk->Unregister (DevicePath);
     if (EFI_ERROR (UnregisterStatus) && !EFI_ERROR (Statuses[3])) {
       Statuses[3] = UnregisterStatus;
+    } else if (!EFI_ERROR (UnregisterStatus)) {
+      DevicePath = NULL;
     }
-  }
-
-  if (DevicePath != NULL) {
-    FreePool (DevicePath);
   }
 
   WinPePrintStatusSummary (Statuses);
   if (EFI_ERROR (Status)) {
-    gBS->Stall (WINPE_ERROR_STALL_US);
+    while (TRUE) {
+      gBS->Stall (1000000);
+    }
   }
 
   return Status;

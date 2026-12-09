@@ -27,13 +27,30 @@ VOID EFIAPI ProcessLibraryConstructorList(VOID);
 char* uart_reg0 = (char*)0x11002000;
 char* uart_reg1 = (char*)0x11002014;
 
-/* MT6765 TOPRGU watchdog.  LK leaves it armed; if the firmware does not kick
- * or disable it the board silently resets a few seconds after the logo. */
-volatile UINT32* wdt_reg = (volatile UINT32*)0x10007000;
+/* MT6765/MT6762 TOPRGU watchdog (base 0x10007000).
+ * LK leaves it armed; disable it early or the board resets during boot.
+ * Sequence matches verified dandelion port / HARDWARE_MAP.md:
+ *   WDT_MODE    (0x00) = 0x22000000 (key + disable)
+ *   WDT_LENGTH  (0x04) = 0
+ *   WDT_RESTART (0x08) = 0x1971
+ */
+#define MTK_WDT_BASE        0x10007000UL
+#define MTK_WDT_MODE        0x00
+#define MTK_WDT_LENGTH      0x04
+#define MTK_WDT_RESTART     0x08
+#define MTK_WDT_MODE_KEY    0x22000000U
+#define MTK_WDT_RESTART_KEY 0x1971U
 
-VOID DisableWDT()
+VOID
+DisableWDT (
+  VOID
+  )
 {
-  *wdt_reg = 0x22000000;
+  volatile UINT32 *Wdt = (volatile UINT32 *)MTK_WDT_BASE;
+
+  Wdt[MTK_WDT_MODE / 4]    = MTK_WDT_MODE_KEY;
+  Wdt[MTK_WDT_LENGTH / 4]  = 0;
+  Wdt[MTK_WDT_RESTART / 4] = MTK_WDT_RESTART_KEY;
 }
 
 void PrintUart(char* str) {

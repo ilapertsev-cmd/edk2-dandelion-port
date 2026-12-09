@@ -137,6 +137,7 @@ READ_LOCK_STATUS   = TRUE
   # Platform Dxes
   #
   INF MT6765Pkg/Drivers/MT6765PkgDxe/MT6765PkgDxe.inf
+  INF MT6765Pkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 
   #
   # USB Host Support

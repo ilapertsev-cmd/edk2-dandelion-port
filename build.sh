@@ -24,7 +24,7 @@ gzip -f workspace/UEFI
 # (dandelion, V12.5.7.0.RCDRUXM) boot.img v2 header:
 #   page_size 2048, base 0x40078000, kernel 0x40080000, ramdisk 0x51B00000,
 #   second 0x40F00000, tags/dtb 0x47880000, os_version 11.0.0 / 2022-11.
-mkbootimg \
+python3 tools/mkbootimg/mkbootimg.py \
 	--cmdline "bootopt=64S3,32N2,64N2 buildvariant=user" \
 	--os_version 11.0.0 \
 	--os_patch_level 2022-11 \

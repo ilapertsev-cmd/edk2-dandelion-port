@@ -5,3 +5,10 @@ edk2-platforms
 BootShim/BootShim.bin
 BootShim/BootShim.elf
 tools/__pycache__
+stock/
+05_docs_and_maps/
+edk2-mt6765/
+workspace/
+output/
+__pycache__/
+*.pyc

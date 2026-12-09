@@ -123,7 +123,7 @@
       sizeof(EFI_ACPI_6_1_GICR_STRUCTURE),       // UINT8 Length
       EFI_ACPI_RESERVED_WORD,                    // UINT16 Reserved
       FixedPcdGet64 (PcdGicRedistributorsBase),  // UINT64 DiscoveryRangeBaseAddress
-      0x00100000,                                // UINT32 DiscoveryRangeLength
+      0x00040000,                                // UINT32 DiscoveryRangeLength (gic_cpu@0c400000, 256KB)
     }
   };
 #endif

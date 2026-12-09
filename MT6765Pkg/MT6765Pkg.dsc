@@ -96,6 +96,8 @@
 [PcdsFeatureFlag.common]
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|TRUE
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutUgaSupport|FALSE
+  # HW-reduced ACPI platform (no legacy PC hardware); required for Windows on ARM
+  gEmbeddedTokenSpaceGuid.PcdEmbeddedMacBoot|TRUE
 
 [PcdsFixedAtBuild.common]
   gEfiMdePkgTokenSpaceGuid.PcdDefaultTerminalType|4
@@ -112,7 +114,8 @@
   #
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x0C000000
   gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x00000000
-  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x0C080000
+  # DTS/HARDWARE_MAP: gic500@0c000000 (GICD), gic_cpu@0c400000 (GICR region)
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x0C400000
 
   # ARM generic timer PPIs. Linux DTs use the relative numbers 13/14/11/10,
   # EDK2 wants the absolute GIC INTIDs: 16 + 13/14/11/10 = 29/30/27/26.
@@ -138,6 +141,15 @@
   gEfiMdeModulePkgTokenSpaceGuid.PcdEmuVariableNvModeEnable|TRUE
 
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiExposedTableVersions|0x20
+
+  # Debug UART (HARDWARE_MAP.md: uart0 @ 0x11020000, 921600 8N1)
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSerialRegisterBase|0x11020000
+  gEfiMdePkgTokenSpaceGuid.PcdUartDefaultBaudRate|921600
+  gEfiMdePkgTokenSpaceGuid.PcdUartDefaultDataBits|8
+  gEfiMdePkgTokenSpaceGuid.PcdUartDefaultParity|1
+  gEfiMdePkgTokenSpaceGuid.PcdUartDefaultStopBits|1
+  gArmPlatformTokenSpaceGuid.PL011UartClkInHz|26000000
+  gArmPlatformTokenSpaceGuid.PL011UartInterrupt|91
 
   [PcdsDynamicDefault.common]
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|0 # /8 = column
@@ -204,6 +216,7 @@
   # Platform Dxes
   #
   MT6765Pkg/Drivers/MT6765PkgDxe/MT6765PkgDxe.inf
+  MT6765Pkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 
   #
   # USB Host Support

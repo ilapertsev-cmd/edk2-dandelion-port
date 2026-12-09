@@ -22,6 +22,22 @@ _StackSize:
     .long   0
 
 _Start:
+    /* Disable MT6765/MT6762 TOP_RGU watchdog early (HARDWARE_MAP.md).
+     * WDT_MODE(0x00)=0x22000000 (key+disable), LENGTH(0x04)=0, RESTART(0x08)=0x1971.
+     */
+    ldr     x9, =0x10007000
+    ldr     w10, =0x22000000
+    str     w10, [x9, #0x00]
+    mov     w10, #0
+    str     w10, [x9, #0x04]
+    ldr     w10, =0x1971
+    str     w10, [x9, #0x08]
+
+    /* Set CNTFRQ_EL0 = 13 MHz (HARDWARE_MAP.md: 0x00c65d40). Windows/UEFI timer expects it. */
+    ldr     x9, =13000000
+    msr     cntfrq_el0, x9
+    isb
+
     /* Draw an 8-pixel green marker across the visible top of the panel. */
     movz    x0, #0x0000
     movk    x0, #0x7ec5, lsl #16

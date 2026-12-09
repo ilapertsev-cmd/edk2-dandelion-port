@@ -1,0 +1,80 @@
+name: build-uefi
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    # ubuntu-22.04: edk2-stable202302 BaseTools (Pccts/dlg, VfrCompile) uses
+    # K&R function definitions that GCC 14/15 reject; GCC 12 still accepts them.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout port
+        uses: actions/checkout@v4
+        with:
+          path: port
+
+      - name: Checkout edk2 (edk2-stable202302, recursive)
+        uses: actions/checkout@v4
+        with:
+          repository: tianocore/edk2
+          ref: edk2-stable202302
+          path: port/edk2
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Checkout edk2-platforms
+        uses: actions/checkout@v4
+        with:
+          repository: tianocore/edk2-platforms
+          path: port/edk2-platforms
+          fetch-depth: 1
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential uuid-dev iasl nasm python3 \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            device-tree-compiler bc bison flex libssl-dev
+
+      - name: Cache BaseTools binaries
+        uses: actions/cache@v4
+        with:
+          path: port/edk2/BaseTools/Source/C/bin
+          key: basetools-${{ runner.os }}-${{ hashFiles('port/edk2/BaseTools/Source/C/**') }}
+          restore-keys: |
+            basetools-${{ runner.os }}-
+
+      - name: Build BaseTools
+        run: make -C port/edk2/BaseTools -j$(nproc)
+
+      - name: Build UEFI (BootShim + MT6765Pkg + boot image)
+        run: |
+          cd port
+          export GCC5_AARCH64_PREFIX=aarch64-linux-gnu-
+          export PYTHON_COMMAND=python3
+          export PYTHON3_ENABLE=TRUE
+          chmod +x build.sh build_bootshim.sh build_common.sh
+          ./build.sh
+
+      - name: Collect artifacts
+        run: |
+          cd port
+          mkdir -p dist
+          cp -v boot-uefi.img dist/uefi-dandelion.img
+          cp -v boot-uefi.img dist/boot-uefi.img
+          sha256sum dist/uefi-dandelion.img | tee dist/SHA256SUMS.txt
+          ls -lah dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uefi-dandelion
+          path: port/dist/*
+          if-no-files-found: error
