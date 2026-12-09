@@ -96,8 +96,6 @@
 [PcdsFeatureFlag.common]
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|TRUE
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutUgaSupport|FALSE
-  # HW-reduced ACPI platform (no legacy PC hardware); required for Windows on ARM
-  gEmbeddedTokenSpaceGuid.PcdEmbeddedMacBoot|TRUE
 
 [PcdsFixedAtBuild.common]
   gEfiMdePkgTokenSpaceGuid.PcdDefaultTerminalType|4
